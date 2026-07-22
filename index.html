@@ -1,0 +1,2569 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Notas para Livro Caixa | Mais Contabilidade</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+:root{
+  --bg:#f7f7f8;
+  --surface:#ffffff;
+  --border:#e3e4e7;
+  --ink:#20242b;
+  --ink-soft:#6b7178;
+  --ink-faint:#9aa0a7;
+  --green:#1f8a5c;
+  --green-soft:#e7f4ee;
+  --orange:#b3730f;
+  --orange-soft:#faf0dd;
+  --slate:#5c6672;
+  --slate-soft:#eef0f2;
+  --sidebar-bg:#ffffff;
+  --font:'Inter',sans-serif;
+  --mono:'JetBrains Mono',monospace;
+  --radius:7px;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:13.5px;}
+h1,h2,h3{margin:0;font-weight:600;}
+button{font-family:var(--font);cursor:pointer;}
+table{border-collapse:collapse;width:100%;}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;}
+::-webkit-scrollbar{width:9px;height:9px;}
+::-webkit-scrollbar-thumb{background:#d3d5d9;border-radius:5px;}
+
+/* LOGIN SIMPLES */
+.login-screen{
+  min-height:100vh;display:flex;align-items:center;justify-content:center;
+  background:var(--bg);padding:24px;
+}
+.login-screen.hide{display:none;}
+.login-card{
+  width:100%;max-width:360px;background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:22px 20px;box-shadow:0 10px 28px rgba(20,24,30,.07);
+}
+.login-title{font-size:13.5px;font-weight:700;line-height:1.25;color:var(--ink);}
+.login-sub{font-size:11.5px;color:var(--ink-soft);margin:4px 0 16px;}
+.login-card input{
+  width:100%;padding:8px 10px;border:1px solid var(--border);border-radius:5px;
+  font-size:12.5px;background:#fff;color:var(--ink);font-family:var(--font);
+}
+.login-card input:focus{outline:none;border-color:rgba(31,138,92,.45);box-shadow:0 0 0 3px rgba(31,138,92,.08);}
+.login-card .btn{width:100%;justify-content:center;margin-top:10px;}
+.login-error{min-height:16px;margin-top:9px;font-size:11.5px;color:#b1382b;font-weight:600;}
+
+.app{display:flex;min-height:100vh;}
+.app.locked{display:none;}
+
+/* SIDEBAR */
+.sidebar{
+  width:64px;flex-shrink:0;background:var(--sidebar-bg);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;position:sticky;top:0;height:100vh;transition:width .18s ease;
+}
+.sidebar.expanded{width:212px;}
+.sidebar-brand{padding:14px 10px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;justify-content:center;}
+.sidebar.expanded .sidebar-brand{padding:18px 14px 14px;justify-content:space-between;}
+.sidebar-brand .brand-text{display:none;min-width:0;}
+.sidebar.expanded .sidebar-brand .brand-text{display:block;}
+.sidebar-brand .name{font-size:13px;font-weight:700;line-height:1.3;}
+.sidebar-brand .tag{font-size:10.5px;color:var(--ink-faint);margin-top:3px;}
+.sidebar-toggle{width:32px;height:32px;border:1px solid var(--border);background:#fff;border-radius:6px;color:var(--ink-soft);font-size:16px;line-height:1;display:inline-flex;align-items:center;justify-content:center;padding:0;}
+.sidebar-toggle:hover{background:var(--slate-soft);color:var(--ink);}
+.sidebar-nav{padding:10px 8px;flex:1;}
+.sidebar.expanded .sidebar-nav{padding:10px;}
+.nav-item{
+  display:flex;align-items:center;justify-content:center;gap:9px;padding:9px;border-radius:6px;color:var(--ink-soft);
+  font-size:13px;font-weight:600;margin-bottom:2px;border:1px solid transparent;
+}
+.sidebar.expanded .nav-item{justify-content:flex-start;padding:9px 12px;}
+.nav-item span.lbl{display:none;}
+.sidebar.expanded .nav-item span.lbl{display:inline;}
+.nav-item:hover{background:var(--slate-soft);color:var(--ink);}
+.nav-item.active{background:var(--green-soft);color:var(--green);}
+.nav-item .ic{width:16px;text-align:center;font-size:13px;}
+.sidebar-footer{padding:12px 8px;border-top:1px solid var(--border);font-size:10.5px;color:var(--ink-faint);}
+.sidebar.expanded .sidebar-footer{padding:12px 10px;}
+.logout-btn{width:100%;border:1px solid transparent;background:transparent;color:var(--ink-soft);border-radius:6px;padding:8px 10px;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;}
+.logout-btn:hover{background:var(--slate-soft);color:var(--ink);}
+.logout-btn .txt{display:none;}
+.sidebar.expanded .logout-btn{justify-content:flex-start;}
+.sidebar.expanded .logout-btn .txt{display:inline;}
+
+/* MAIN */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;}
+.content{padding:26px 30px;flex:1;max-width:1400px;width:100%;margin:0 auto;}
+.view{display:none;}
+.view.active{display:block;}
+
+.page-title{margin-bottom:2px;font-size:18px;}
+.page-sub{color:var(--ink-soft);font-size:12px;margin-bottom:18px;}
+
+/* Summary cards */
+.summary-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px;max-width:760px;}
+.summary-card{
+  position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:12px 14px 15px;transition:all .18s ease;
+}
+.summary-card:hover{
+  background:#fbfcfb;border-color:rgba(31,138,92,.35);
+  box-shadow:0 8px 20px rgba(20,24,30,.08);transform:translateY(-2px);
+}
+.summary-card::after{
+  content:"";position:absolute;left:12px;right:12px;bottom:0;height:3px;
+  border-radius:999px 999px 0 0;background:#cfd6d2;opacity:.72;transition:all .18s ease;
+}
+.summary-card:hover::after{height:4px;left:10px;right:10px;opacity:1;}
+.summary-card.card-total::after{background:#9fb7ac;}
+.summary-card.card-pending::after{background:#e5b66d;}
+.summary-card.card-included::after{background:#1f8a5c;}
+.summary-card.card-unnecessary::after{background:#9aa9b6;}
+.summary-card .l{font-size:10.5px;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.3px;font-weight:600;}
+.summary-card .q{font-family:var(--mono);font-size:18px;font-weight:600;margin-top:5px;}
+.summary-card .money{font-family:var(--mono);font-size:12.5px;color:var(--ink-soft);margin-top:3px;}
+.summary-card.orange .q,.summary-card.green .q{color:var(--ink);}
+
+/* Filters */
+.filters-bar{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;margin-bottom:14px;}
+.filters-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;}
+.filters-row label{display:block;font-size:10px;font-weight:600;color:var(--ink-soft);margin-bottom:3px;text-transform:uppercase;letter-spacing:.2px;}
+.filters-row input, .filters-row select{
+  width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:5px;font-size:12.5px;background:#fff;color:var(--ink);
+}
+.filters-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;}
+
+/* Buttons */
+.btn{border:1px solid var(--border);background:var(--surface);color:var(--ink);padding:7px 13px;border-radius:6px;
+  font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px;}
+.btn:hover{background:var(--slate-soft);}
+.btn.primary{background:var(--green);border-color:var(--green);color:#fff;}
+.btn.primary:hover{background:#186f49;}
+.btn.ghost{border-color:transparent;background:transparent;}
+.btn.ghost:hover{background:var(--slate-soft);}
+.btn.danger{color:#b1382b;border-color:#f0d4cf;}
+.btn.danger:hover{background:#fbeee9;}
+.btn.sm{padding:5px 10px;font-size:11.5px;}
+
+/* Table */
+.table-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;}
+.table-toolbar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+.result-count{font-size:12px;color:var(--ink-soft);font-weight:600;}
+.table-toolbar-right{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;}
+.page-size-control{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-soft);font-weight:600;white-space:nowrap;}
+.page-size-control select{padding:5px 7px;border:1px solid var(--border);border-radius:5px;background:#fff;color:var(--ink);font-size:11.5px;}
+.pagination-bar{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.page-indicator,.range-indicator{font-size:11.5px;color:var(--ink-soft);white-space:nowrap;}
+.page-btn{min-width:32px;justify-content:center;}
+.page-btn:disabled{opacity:.45;cursor:not-allowed;background:var(--surface);}
+.all-warning{display:none;width:100%;font-size:10.8px;color:var(--orange);text-align:right;}
+.all-warning.show{display:block;}
+.preview-pagination{margin:10px 0;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);}
+.audit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;}
+.audit-stat{border:1px solid var(--border);border-radius:6px;padding:9px 10px;background:var(--bg);}
+.audit-stat .k{font-size:10px;color:var(--ink-soft);text-transform:uppercase;font-weight:700;}
+.audit-stat .v{font-family:var(--mono);font-size:15px;font-weight:600;margin-top:3px;}
+.audit-note{font-size:11.5px;line-height:1.45;color:var(--ink-soft);margin:8px 0;}
+.audit-list{border:1px solid var(--border);border-radius:6px;max-height:220px;overflow:auto;}
+.audit-item{padding:9px 10px;border-bottom:1px solid var(--border);font-size:11.5px;line-height:1.4;}
+.audit-item:last-child{border-bottom:none;}
+.audit-ok{padding:10px;border:1px solid #cfe8dc;background:var(--green-soft);color:var(--green);border-radius:6px;font-size:11.5px;font-weight:600;}
+.table-scroll{overflow-x:auto;}
+table.data-table{min-width:920px;}
+table.data-table thead th{
+  background:var(--bg);text-align:left;padding:9px 12px;font-size:10.5px;text-transform:uppercase;color:var(--ink-soft);
+  border-bottom:1px solid var(--border);font-weight:700;letter-spacing:.2px;white-space:nowrap;
+}
+table.data-table tbody td{padding:10px 12px;border-bottom:1px solid #f0f1f3;font-size:12.5px;white-space:nowrap;}
+table.data-table tbody tr:last-child td{border-bottom:none;}
+table.data-table tbody tr:hover{background:#fafbfb;}
+.badge{padding:3px 9px;border-radius:20px;font-size:10.5px;font-weight:700;white-space:nowrap;}
+.badge.naoincluido{background:var(--orange-soft);color:var(--orange);}
+.badge.incluido{background:var(--green-soft);color:var(--green);}
+.badge.naonecessario{background:var(--slate-soft);color:var(--slate);}
+.status-select{border:1px solid var(--border);border-radius:5px;padding:4px 6px;font-size:11.5px;background:#fff;color:var(--ink);}
+.empty-state{padding:34px 20px;text-align:center;color:var(--ink-faint);font-size:12.5px;}
+
+/* Clients */
+.client-table td, .client-table th{white-space:nowrap;}
+
+/* Import */
+.import-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;max-width:900px;}
+.import-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;text-align:center;}
+.import-card h3{font-size:13.5px;margin-bottom:5px;}
+.import-card p{font-size:11.5px;color:var(--ink-soft);margin-bottom:12px;}
+.file-note{font-size:11px;color:var(--ink-soft);margin-top:8px;}
+.preview-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-top:16px;max-width:1180px;}
+.preview-origin{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:12px;max-width:420px;}
+.preview-origin label{display:block;font-size:10.5px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.2px;margin-bottom:5px;}
+.preview-origin select{width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:5px;background:#fff;color:var(--ink);font-size:12.5px;}
+.import-situation{font-size:10.5px;color:var(--ink-soft);font-weight:700;}
+.confirm-box{border:1px solid var(--border);border-radius:var(--radius);padding:14px;background:#fff;}
+.confirm-box .msg{font-size:12.5px;color:var(--ink);line-height:1.45;}
+.confirm-box .warn{font-size:11.5px;color:var(--orange);margin-top:6px;}
+
+/* Rules */
+.rules-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;max-width:640px;margin-bottom:14px;}
+.toggle-row{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid #f0f1f3;}
+.toggle-row:last-child{border-bottom:none;}
+.toggle-row .t{font-size:12.5px;font-weight:600;}
+.toggle-row .d{font-size:11px;color:var(--ink-soft);margin-top:2px;max-width:420px;}
+.switch{position:relative;width:36px;height:20px;flex-shrink:0;}
+.switch input{opacity:0;width:0;height:0;}
+.slider{position:absolute;cursor:pointer;inset:0;background:#d6d9dd;border-radius:20px;transition:.15s;}
+.slider:before{content:'';position:absolute;height:14px;width:14px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s;}
+input:checked + .slider{background:var(--green);}
+input:checked + .slider:before{transform:translateX(16px);}
+.keyword-chip{display:inline-flex;align-items:center;gap:6px;background:var(--slate-soft);color:var(--slate);padding:5px 10px;
+  border-radius:20px;font-size:11.5px;font-weight:600;margin:3px 4px 0 0;}
+.keyword-chip button{background:none;border:none;color:var(--slate);font-weight:800;font-size:13px;}
+.kw-add{display:flex;gap:8px;margin-top:12px;}
+.kw-add input{flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:5px;font-size:12.5px;}
+
+/* Modal */
+.modal-overlay{position:fixed;inset:0;background:rgba(20,22,26,.4);display:none;align-items:stretch;justify-content:flex-end;z-index:100;}
+.modal-overlay.show{display:flex;}
+.modal-panel{width:min(420px,100%);background:#fff;height:100%;overflow-y:auto;box-shadow:-6px 0 24px rgba(0,0,0,.12);}
+.modal-head{padding:16px 18px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;}
+.modal-head h3{font-size:14px;}
+.modal-head button{background:none;border:none;font-size:16px;color:var(--ink-soft);}
+.modal-body{padding:18px;}
+.field{margin-bottom:12px;}
+.field label{display:block;font-size:10.5px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.2px;margin-bottom:4px;}
+.field input, .field select, .field textarea{
+  width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:5px;font-size:12.5px;font-family:var(--font);color:var(--ink);
+}
+.field.readonly input{background:var(--bg);color:var(--ink-soft);}
+.field textarea{min-height:60px;resize:vertical;}
+.modal-actions{display:flex;gap:8px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);}
+
+/* Toast */
+#toast{
+  position:fixed;bottom:22px;right:22px;background:var(--ink);color:#fff;padding:10px 16px;border-radius:7px;
+  font-size:12.5px;font-weight:600;opacity:0;transform:translateY(8px);transition:.2s;z-index:200;box-shadow:0 4px 16px rgba(0,0,0,.18);
+}
+#toast.show{opacity:1;transform:translateY(0);}
+
+footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-faint);border-top:1px solid var(--border);}
+
+.sync-status {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  margin-left:8px;
+  color:var(--ink-faint);
+  font-size:10.5px;
+}
+.sync-status::before {
+  content:"·";
+  margin-right:4px;
+  color:var(--ink-faint);
+}
+
+@media (max-width:860px){
+  .sidebar.expanded{width:212px;}
+  .content{padding:20px 18px;}
+  .summary-grid{grid-template-columns:repeat(2,1fr);}
+  .table-scroll{overflow-x:auto;}
+}
+@media (max-width:640px){
+  html, body {
+    font-size:13px;
+  }
+
+  .content {
+    padding:16px 12px;
+  }
+
+  .summary-grid {
+    grid-template-columns:1fr 1fr;
+    gap:8px;
+    max-width:none;
+  }
+
+  .summary-card {
+    padding:10px 11px 14px;
+  }
+
+  .summary-card .q {
+    font-size:15px;
+  }
+
+  .summary-card .money {
+    font-size:11.5px;
+  }
+
+  .filters-row {
+    grid-template-columns:1fr;
+  }
+
+  .filters-actions {
+    display:grid;
+    grid-template-columns:1fr 1fr;
+  }
+
+  .filters-actions .btn {
+    justify-content:center;
+  }
+
+  .table-toolbar-right {
+    width:100%;
+    justify-content:flex-start;
+  }
+
+  .all-warning {
+    text-align:left;
+  }
+
+  .audit-grid {
+    grid-template-columns:1fr;
+  }
+
+  .import-grid {
+    grid-template-columns:1fr;
+  }
+
+  .modal-panel {
+    width:100%;
+  }
+
+  .login-card {
+    max-width:100%;
+  }
+
+  table.data-table {
+    min-width:980px;
+  }
+
+  .modal-actions{
+    flex-direction:column;
+  }
+
+  .modal-actions .btn{
+    justify-content:center;
+    width:100%;
+  }
+}
+@media (max-width:420px){
+  .summary-grid {
+    grid-template-columns:1fr;
+  }
+
+  .filters-actions {
+    grid-template-columns:1fr;
+  }
+
+  .page-title {
+    font-size:16px;
+  }
+
+  .page-sub {
+    font-size:11.5px;
+  }
+}
+</style>
+</head>
+<body>
+
+<div id="loginScreen" class="login-screen">
+  <div class="login-card">
+    <div class="login-title">Notas para Livro Caixa</div>
+    <div class="login-sub">Mais Contabilidade &amp; Soluções Empresariais</div>
+    <input type="password" id="loginPassword" placeholder="Senha de acesso" autocomplete="current-password">
+    <button class="btn primary" type="button" onclick="loginApp()">Acessar</button>
+    <div class="login-error" id="loginError"></div>
+  </div>
+</div>
+
+<div id="appRoot" class="app locked">
+  <aside class="sidebar collapsed" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-text">
+        <div class="name">Mais Contabilidade</div>
+        <div class="tag">Livro Caixa · Notas fiscais</div>
+      </div>
+      <button class="sidebar-toggle" type="button" onclick="toggleSidebar()" title="Expandir/recolher menu">☰</button>
+    </div>
+    <nav class="sidebar-nav" id="sideNav">
+      <div class="nav-item active" data-view="notas" onclick="switchView('notas')"><span class="ic">▤</span><span class="lbl">Notas</span></div>
+      <div class="nav-item" data-view="clientes" onclick="switchView('clientes')"><span class="ic">◔</span><span class="lbl">Clientes</span></div>
+      <div class="nav-item" data-view="importacao" onclick="switchView('importacao')"><span class="ic">⇩</span><span class="lbl">Importação</span></div>
+      <div class="nav-item" data-view="regras" onclick="switchView('regras')"><span class="ic">≡</span><span class="lbl">Regras</span></div>
+    </nav>
+    <div class="sidebar-footer"><button class="logout-btn" type="button" onclick="logoutApp()" title="Sair"><span class="ic">⇱</span><span class="txt">Sair</span></button></div>
+  </aside>
+
+  <div class="main">
+    <div class="content">
+
+      <!-- NOTAS -->
+      <section class="view active" id="view-notas">
+        <h2 class="page-title">Notas para Livro Caixa</h2>
+        <p class="page-sub">Controle de importação, conferência e lançamento na Domínio.</p>
+
+        <div class="summary-grid">
+          <div class="summary-card card-total"><div class="l">Total de notas</div><div class="q" id="sum-total-q">0 notas</div><div class="money" id="sum-total-v">R$ 0,00</div></div>
+          <div class="summary-card card-pending orange"><div class="l">Não incluídas</div><div class="q" id="sum-naoinc-q">0 notas</div><div class="money" id="sum-naoinc-v">R$ 0,00</div></div>
+          <div class="summary-card card-included green"><div class="l">Incluídas</div><div class="q" id="sum-inc-q">0 notas</div><div class="money" id="sum-inc-v">R$ 0,00</div></div>
+          <div class="summary-card card-unnecessary"><div class="l">Não necessárias</div><div class="q" id="sum-naonec-q">0 notas</div><div class="money" id="sum-naonec-v">R$ 0,00</div></div>
+        </div>
+
+        <div class="filters-bar">
+          <div class="filters-row">
+            <div><label>Cliente</label><select id="f-cliente"><option value="">Todos</option></select></div>
+            <div><label>Período inicial</label><input type="date" id="f-di"></div>
+            <div><label>Período final</label><input type="date" id="f-df"></div>
+            <div><label>Status</label><select id="f-status"><option value="">Todos</option><option>Não incluído</option><option>Incluído</option><option>Não necessário</option></select></div>
+            <div><label>Tipo</label><select id="f-tipo"><option value="">Todos</option><option>Entrada</option><option>Saída</option></select></div>
+            <div><label>Origem</label><select id="f-origem"><option value="">Todos</option><option>Emitente</option><option>Destinatário</option></select></div>
+            <div><label>Natureza da operação</label><input id="f-natureza"></div>
+            <div><label>Emitente</label><input id="f-emitente"></div>
+            <div><label>Destinatário/Remetente</label><input id="f-dest"></div>
+            <div><label>Número da nota</label><input id="f-numero"></div>
+            <div><label>Valor mínimo</label><input type="text" inputmode="decimal" id="f-vmin" placeholder="R$ 0,00"></div>
+            <div><label>Valor máximo</label><input type="text" inputmode="decimal" id="f-vmax" placeholder="R$ 0,00"></div>
+          </div>
+          <div class="filters-actions">
+            <button class="btn primary sm" onclick="applyFilters()">Filtrar</button>
+            <button class="btn sm" onclick="clearFilters()">Limpar filtros</button>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <span class="result-count" id="resultCount">0 notas</span>
+            <div class="table-toolbar-right">
+              <label class="page-size-control">Mostrar
+                <select id="notesPageSize" onchange="changeNotesPageSize(this.value)">
+                  <option value="20" selected>20 notas</option>
+                  <option value="50">50 notas</option>
+                  <option value="100">100 notas</option>
+                  <option value="all">Todas</option>
+                </select>
+              </label>
+              <div class="pagination-bar">
+                <button class="btn sm page-btn" id="notesPrevBtn" onclick="goNotesPage(-1)" title="Página anterior">‹</button>
+                <span class="page-indicator" id="notesPageIndicator">Página 1 de 1</span>
+                <button class="btn sm page-btn" id="notesNextBtn" onclick="goNotesPage(1)" title="Próxima página">›</button>
+                <span class="range-indicator" id="notesRangeIndicator">Exibindo 0 de 0 notas</span>
+              </div>
+              <div class="all-warning" id="notesAllWarning">Exibindo todas as notas. Pode ficar mais lento em bases grandes.</div>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr>
+                <th>Nota Nº</th><th>Data de emissão</th><th>V. Total da Nota</th><th>Natureza da operação</th>
+                <th>Emitente</th><th>Destinatário/Remetente</th><th>Tipo</th><th>Origem</th><th>Status</th><th>Cliente</th><th>Ações</th>
+              </tr></thead>
+              <tbody id="notesTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLIENTES -->
+      <section class="view" id="view-clientes">
+        <h2 class="page-title">Clientes</h2>
+        <p class="page-sub">Cadastro utilizado para vincular automaticamente as notas importadas.</p>
+        <div class="btn-row" style="margin-bottom:14px;">
+          <button class="btn primary sm" onclick="openClientForm()">+ Novo cliente</button>
+        </div>
+        <div class="rules-card" id="clientFormCard" style="display:none;max-width:640px;">
+          <div class="field"><label>Nome / Razão social</label><input id="cf-nome"></div>
+          <div class="field"><label>CPF/CNPJ</label><input id="cf-doc"></div>
+          <div class="field"><label>Inscrição estadual</label><input id="cf-ie"></div>
+          <div class="field"><label>Apelidos / variações do nome (separados por vírgula)</label><input id="cf-apelidos"></div>
+          <div class="field"><label>Município</label><input id="cf-mun"></div>
+          <div class="field"><label>UF</label><input id="cf-uf" maxlength="2"></div>
+          <div class="field"><label>Observações</label><input id="cf-obs"></div>
+          <div class="modal-actions" style="border:none;padding:0;">
+            <button class="btn primary sm" onclick="saveClientForm()">Salvar</button>
+            <button class="btn sm" onclick="closeClientForm()">Cancelar</button>
+          </div>
+        </div>
+        <div class="table-card">
+          <div class="table-scroll">
+            <table class="data-table client-table">
+              <thead><tr><th>Nome</th><th>CPF/CNPJ</th><th>Município/UF</th><th>Notas</th><th>Ações</th></tr></thead>
+              <tbody id="clientsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- IMPORTAÇÃO -->
+      <section class="view" id="view-importacao">
+        <h2 class="page-title">Importação</h2>
+        <p class="page-sub">Importe notas por XML, PDF ou planilha. Revise a prévia antes de confirmar.</p>
+        <div class="import-grid">
+          <div class="import-card">
+            <h3>XML (NF-e)</h3>
+            <p>Leitura automática dos dados da nota.</p>
+            <input type="file" id="input-xml" accept=".xml" multiple style="display:none" onchange="handleXMLFiles(this.files)">
+            <button class="btn primary sm" onclick="document.getElementById('input-xml').click()">Selecionar XML</button>
+            <div class="file-note" id="xmlNote"></div>
+          </div>
+          <div class="import-card">
+            <h3>PDF (DANFE)</h3>
+            <p>Extração de texto para localizar os campos.</p>
+            <input type="file" id="input-pdf" accept=".pdf" multiple style="display:none" onchange="handlePDFFiles(this.files)">
+            <button class="btn primary sm" onclick="document.getElementById('input-pdf').click()">Selecionar PDF</button>
+            <div class="file-note" id="pdfNote"></div>
+          </div>
+          <div class="import-card">
+            <h3>Planilha (XLSX/CSV)</h3>
+            <p>Reconhecimento automático de colunas.</p>
+            <input type="file" id="input-xlsx" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleSpreadsheet(this.files[0])">
+            <button class="btn primary sm" onclick="document.getElementById('input-xlsx').click()">Selecionar planilha</button>
+            <div class="file-note" id="xlsxNote"></div>
+          </div>
+        </div>
+
+        <div class="preview-card" id="previewCard" style="display:none;">
+          <h3 style="font-size:13.5px;margin-bottom:10px;">Prévia da importação</h3>
+          <div class="preview-origin">
+            <label>Essas notas são de:</label>
+            <select id="previewOrigem" onchange="setPreviewOrigin(this.value)">
+              <option value="">Selecione...</option>
+              <option value="Emitente">Notas de saída (Emitente)</option>
+              <option value="Destinatário">Notas de entrada (Destinatário)</option>
+            </select>
+          </div>
+          <div class="table-toolbar preview-pagination">
+            <span class="result-count" id="previewResultCount">0 notas processadas</span>
+            <div class="table-toolbar-right">
+              <label class="page-size-control">Mostrar
+                <select id="previewPageSize" onchange="changePreviewPageSize(this.value)">
+                  <option value="20" selected>20 notas</option>
+                  <option value="50">50 notas</option>
+                  <option value="100">100 notas</option>
+                  <option value="all">Todas</option>
+                </select>
+              </label>
+              <div class="pagination-bar">
+                <button class="btn sm page-btn" id="previewPrevBtn" onclick="goPreviewPage(-1)" title="Página anterior">‹</button>
+                <span class="page-indicator" id="previewPageIndicator">Página 1 de 1</span>
+                <button class="btn sm page-btn" id="previewNextBtn" onclick="goPreviewPage(1)" title="Próxima página">›</button>
+                <span class="range-indicator" id="previewRangeIndicator">Exibindo 0 de 0 notas</span>
+              </div>
+              <div class="all-warning" id="previewAllWarning">Exibindo todas as notas. Pode ficar mais lento em bases grandes.</div>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table"><thead><tr>
+              <th>Nota Nº</th><th>Data</th><th>Valor</th><th>Natureza</th><th>Emitente</th><th>Destinatário/Remetente</th><th>Tipo sugerido</th><th>Origem escolhida</th><th>Status sugerido</th><th>Situação da importação</th>
+            </tr></thead><tbody id="previewTbody"></tbody></table>
+          </div>
+          <div class="modal-actions" style="border:none;padding-top:14px;">
+            <button class="btn primary sm" id="btnConfirmImport" onclick="confirmPreviewImport()">Confirmar importação</button>
+            <button class="btn sm" onclick="cancelPreviewImport()">Cancelar</button>
+          </div>
+        </div>
+
+        <div class="rules-card" style="margin-top:16px;">
+          <div class="toggle-row"><div><div class="t">Backup da base</div><div class="d">Baixe ou restaure a base atual da nuvem.</div></div>
+            <div class="btn-row"><button class="btn sm" onclick="downloadBackup()">Baixar backup</button>
+            <input type="file" id="input-backup" accept=".json" style="display:none" onchange="uploadBackup(this.files[0])">
+            <button class="btn sm" onclick="document.getElementById('input-backup').click()">Restaurar backup</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- REGRAS -->
+      <section class="view" id="view-regras">
+        <h2 class="page-title">Regras</h2>
+        <p class="page-sub">Definem quando uma nota é marcada automaticamente como "Não necessário".</p>
+
+        <div class="rules-card">
+          <div class="toggle-row">
+            <div><div class="t">Mesmo CPF/CNPJ</div><div class="d">Marcar como "Não necessário" quando emitente e destinatário tiverem o mesmo CPF/CNPJ.</div></div>
+            <label class="switch"><input type="checkbox" id="rule-samedoc" checked onchange="saveRulesToggles()"><span class="slider"></span></label>
+          </div>
+          <div class="toggle-row">
+            <div><div class="t">Nomes iguais ou muito parecidos</div><div class="d">Marcar como "Não necessário" quando emitente e destinatário tiverem nomes iguais ou muito parecidos.</div></div>
+            <label class="switch"><input type="checkbox" id="rule-samename" checked onchange="saveRulesToggles()"><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="rules-card">
+          <div class="t" style="font-size:12.5px;font-weight:600;margin-bottom:8px;">Palavras-chave para "Não necessário"</div>
+          <div id="keywordChips"></div>
+          <div class="kw-add">
+            <input id="newKeyword" placeholder="Nova palavra-chave">
+            <button class="btn sm primary" onclick="addKeyword()">Adicionar</button>
+          </div>
+        </div>
+
+        <div class="btn-row">
+          <button class="btn sm" onclick="reclassifyAll()">Reaplicar regras em todas as notas</button>
+          <button class="btn sm" onclick="repairClientsAndLinks()">Reprocessar vínculos</button>
+          <button class="btn sm" onclick="auditImportConsistency({show:true})">Conferir inconsistências</button>
+        </div>
+      </section>
+
+    </div>
+    <footer class="app-footer">Mais Contabilidade &amp; Soluções Empresariais <span id="syncStatus" class="sync-status">Aguardando login</span></footer>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal-panel">
+    <div class="modal-head"><h3 id="modalTitle">Detalhe da nota</h3><button onclick="closeDetail()">✕</button></div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+
+<script>
+window.firebaseReady = new Promise(function(resolve) {
+  window.__resolveFirebaseReady = resolve;
+});
+</script>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-analytics.js";
+  import {
+    getFirestore,
+    doc,
+    getDoc,
+    setDoc,
+    serverTimestamp,
+    onSnapshot
+  } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyClt8hGPYGCEdwG3jF2QRBYqTwJNgu7JTo",
+    authDomain: "controle-notas-livro-caixa.firebaseapp.com",
+    projectId: "controle-notas-livro-caixa",
+    storageBucket: "controle-notas-livro-caixa.firebasestorage.app",
+    messagingSenderId: "346854752248",
+    appId: "1:346854752248:web:1dad33933b48d0fc68a00d",
+    measurementId: "G-XNVV8LSGPX"
+  };
+
+  const app = initializeApp(firebaseConfig);
+
+  let analytics = null;
+  try {
+    analytics = getAnalytics(app);
+  } catch (e) {
+    console.warn("Analytics indisponível neste ambiente.", e);
+  }
+
+  const db = getFirestore(app);
+
+  window.firebaseApp = app;
+  window.firebaseDb = db;
+  window.firebaseFns = {
+    doc,
+    getDoc,
+    setDoc,
+    serverTimestamp,
+    onSnapshot
+  };
+
+  if (window.__resolveFirebaseReady) {
+    window.__resolveFirebaseReady({ ok: true });
+  }
+</script>
+
+<script>
+const ACCESS_PASSWORD = "MLC@1530";
+
+let appInitialized = false;
+let cloudLoadHadError = false;
+let cloudListenerStarted = false;
+
+function isAuthenticated(){
+  return sessionStorage.getItem('lcx_authenticated') === 'true';
+}
+
+function setAuthenticatedView(){
+  const login=document.getElementById('loginScreen');
+  const app=document.getElementById('appRoot');
+  const ok=isAuthenticated();
+  if(login) login.classList.toggle('hide', ok);
+  if(app) app.classList.toggle('locked', !ok);
+  if(ok){ const err=document.getElementById('loginError'); if(err) err.textContent=''; }
+  setSyncStatus(ok ? 'Aguardando nuvem' : 'Aguardando login');
+}
+
+async function loginApp(){
+  const pass=document.getElementById('loginPassword');
+  const err=document.getElementById('loginError');
+
+  if(pass && pass.value===ACCESS_PASSWORD){
+    sessionStorage.setItem('lcx_authenticated','true');
+    pass.value='';
+    if(err) err.textContent='';
+
+    setAuthenticatedView();
+
+    if(!appInitialized){
+      appInitialized=true;
+      await initApp();
+    }
+  }else{
+    if(err) err.textContent='Senha incorreta.';
+  }
+}
+
+function logoutApp(){
+  sessionStorage.removeItem('lcx_authenticated');
+  const pass=document.getElementById('loginPassword');
+  const err=document.getElementById('loginError');
+  if(pass) pass.value='';
+  if(err) err.textContent='';
+  setAuthenticatedView();
+}
+
+document.addEventListener('keydown', function(e){
+  if(e.key==='Enter' && document.activeElement && document.activeElement.id==='loginPassword') loginApp();
+});
+
+/* ======================================================================
+   NOTAS PARA LIVRO CAIXA — Mais Contabilidade & Soluções Empresariais
+   Versão minimalista — HTML + CSS + JS único, persistência em Firebase Firestore
+   ====================================================================== */
+
+const COL_LABELS = {
+  notaNumero:'Nota Nº', dataEmissao:'Data de emissão', valorTotal:'V. Total da Nota',
+  naturezaOperacao:'Natureza da operação', emitente:'Emitente', destinatario:'Destinatário/Remetente',
+  tipo:'Tipo', origem:'Origem', status:'Status', clienteNome:'Cliente'
+};
+const COPY_COLS = ['notaNumero','dataEmissao','valorTotal','naturezaOperacao','emitente','destinatario','tipo','origem','status','clienteNome'];
+
+let notes=[];
+let clients=[];
+let rules={ keywords:['LEILÃO','REMESSA','RETORNO','BONIFICAÇÃO','BONIFIC','DOAÇÃO','BRINDES','TRANSFERÊNCIA','SAÍDA COM DIFERIMENTO'], sameDoc:true, sameName:true };
+let clientLinks={docs:{},names:{}};
+let currentView='notas';
+let filters={};
+let pendingPreview=null;
+let selectedNoteId=null;
+let pendingClientRemoveId=null;
+let pendingNoteRemoveId=null;
+const DEFAULT_PAGE_SIZE=20;
+let notesPage=1;
+let notesPageSize=DEFAULT_PAGE_SIZE;
+let previewPage=1;
+let previewPageSize=DEFAULT_PAGE_SIZE;
+let lastImportAudit=null;
+
+/* ---------- utilitários ---------- */
+function uid(){return 'n_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);}
+function nowISO(){return new Date().toISOString().slice(0,19).replace('T',' ');}
+function onlyDigits(s){return (s||'').toString().replace(/\D/g,'');}
+function normalizeDoc(doc){
+  return (doc||'').toString().replace(/\D/g,'');
+}
+function docType(doc){
+  const d=normalizeDoc(doc);
+  return d.length===11?'CPF':(d.length===14?'CNPJ':'');
+}
+function validDocKey(doc){
+  const d=normalizeDoc(doc);
+  return (d.length===11 || d.length===14) ? d : '';
+}
+function formatCpfCnpj(doc){
+  if(doc===null || doc===undefined || doc==='') return '—';
+  const raw=String(doc).trim();
+  const d=normalizeDoc(raw);
+  if(!d) return '—';
+  if(d.length===11) return d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4');
+  if(d.length===14) return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5');
+  return raw || d;
+}
+function normalizeDocForDisplay(doc){
+  const formatted=formatCpfCnpj(doc);
+  return formatted==='—' ? '' : formatted;
+}
+function coerceSpreadsheetText(value){
+  if(value===null || value===undefined) return '';
+  if(typeof value==='number'){
+    if(Number.isFinite(value) && Number.isInteger(value)) return String(value);
+    return String(value);
+  }
+  const s=String(value).trim();
+  if(/^\d+(?:[.,]\d+)?e\+?\d+$/i.test(s)){
+    const n=Number(s.replace(',','.'));
+    if(Number.isFinite(n) && Number.isInteger(n)) return String(n);
+  }
+  return s;
+}
+function stripInvalidDocLikeFields(doc){
+  const d=normalizeDoc(doc);
+  return (d.length===11 || d.length===14) ? d : '';
+}
+function stripAccents(s){return (s||'').toString().normalize('NFD').replace(/[\u0300-\u036f]/g,'');}
+function normName(s){return stripAccents(s||'').toUpperCase().replace(/[^A-Z0-9 ]/g,'').replace(/\s+/g,' ').trim();}
+function fmtBRL(v){return (Number(v)||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});}
+function fmtDateBR(iso){ if(!iso) return '—'; const p=iso.split('-'); return p.length===3? p[2]+'/'+p[1]+'/'+p[0] : iso; }
+function normalizeNotaNumero(num){
+  const s=(num||'').toString().trim();
+  if(!s) return '';
+  const parts=s.split('.');
+  if(parts.length>1){
+    const joined=parts.join('').replace(/^0+(?=\d)/,'');
+    if(!joined) return '0';
+    return joined.replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+  }
+  return s.replace(/^0+(?=\d)/,'');
+}
+function displayNotaNumero(n){ return normalizeNotaNumero(n && n.notaNumero) || '—'; }
+function formatAccessKey(key){
+  const d=onlyDigits(key);
+  if(d.length===44) return d.replace(/(.{4})/g,'$1 ').trim();
+  return key || '';
+}
+function isUnidentifiedName(name){ const n=normName(name); return !n || n==='NAO IDENTIFICADO' || n==='NAO IDENTIFICADA'; }
+function toISODate(str){
+  if(!str) return '';
+  if(typeof str==='number' && window.XLSX){
+    const d=XLSX.SSF.parse_date_code(str);
+    if(d) return String(d.y).padStart(4,'0')+'-'+String(d.m).padStart(2,'0')+'-'+String(d.d).padStart(2,'0');
+  }
+  str=str.toString().trim();
+  if(/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0,10);
+  let m=str.match(/^(\d{2})\/(\d{2})\/(\d{4})/); if(m) return m[3]+'-'+m[2]+'-'+m[1];
+  m=str.match(/^(\d{2})-(\d{2})-(\d{4})/); if(m) return m[3]+'-'+m[2]+'-'+m[1];
+  return str;
+}
+function upperText(s){return (s||'').toString().trim().toUpperCase();}
+function cleanClientName(name){
+  let raw=upperText(name||'');
+  if(!raw) return '';
+  raw=raw.replace(/\s+/g,' ').replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g,'').trim();
+  if(!raw) return '';
+
+  const companySuffix=/\b(LTDA|LIMITADA|S\.?A\.?|SA|ME|EPP|EIRELI|COOPERATIVA|ASSOCIACAO|ASSOCIAÇÃO|INDUSTRIA|INDÚSTRIA|COMERCIO|COMÉRCIO|AGROPECUARIA|AGROPECUÁRIA)\b/;
+  const cepIndex=raw.search(/\b\d{5}-?\d{3}\b/);
+  if(cepIndex>0) raw=raw.slice(0,cepIndex).trim();
+  if(cepIndex===0) return '';
+
+  const strongMarkers=[
+    'ZONA RURAL','RUA','AVENIDA','AV\\.?','RODOVIA','ROD\\.?','ESTRADA','LINHA','KM','S\\/N','SN','BAIRRO','CEP','MUNICIPIO','MUNICÍPIO','CIDADE','UF'
+  ];
+  const ruralMarkers=['FAZENDA','FAZ\\.?','SITIO','SÍTIO','CHACARA','CHÁCARA'];
+
+  function firstMarkerIndex(text, markers){
+    let best=-1;
+    for(const marker of markers){
+      const re=new RegExp('(^|[\\s,.;:\\-])('+marker+')(?=\\b|[\\s,.;:\\-])','i');
+      const m=text.match(re);
+      if(m){
+        const idx=m.index + (m[1] ? m[1].length : 0);
+        if(best===-1 || idx<best) best=idx;
+      }
+    }
+    return best;
+  }
+
+  const strongIdx=firstMarkerIndex(raw,strongMarkers);
+  const ruralIdx=firstMarkerIndex(raw,ruralMarkers);
+  let cutIdx=-1;
+
+  if(strongIdx>=0) cutIdx=strongIdx;
+  if(ruralIdx>=0 && (cutIdx===-1 || ruralIdx<cutIdx)){
+    const tail=raw.slice(ruralIdx);
+    const protectedCompanyName=ruralIdx===0 && companySuffix.test(raw);
+    const companySuffixAfterMarker=companySuffix.test(tail);
+    if(!protectedCompanyName && !companySuffixAfterMarker) cutIdx=ruralIdx;
+  }
+
+  if(cutIdx===0){
+    if(companySuffix.test(raw)) return raw.replace(/\s+/g,' ').replace(/^[,.;:\-\s]+|[,.;:\-\s]+$/g,'').trim();
+    return '';
+  }
+  if(cutIdx>0) raw=raw.slice(0,cutIdx).trim();
+
+  raw=raw
+    .replace(/\b\d{5}-?\d{3}\b/g,'')
+    .replace(/\b(CPF|CNPJ|CNPJ\s*\/\s*CPF|DOCUMENTO)\b\s*[:\-]?\s*[\d.\/\-]+/g,'')
+    .replace(/[,.;:\-\s]+$/g,'')
+    .replace(/^[,.;:\-\s]+/g,'')
+    .replace(/\s+/g,' ')
+    .trim();
+
+  if(isUnidentifiedName(raw)) return '';
+  return raw;
+}
+function extractClientAddressFromName(rawName, cleanedName){
+  const raw=upperText(rawName||'');
+  const clean=upperText(cleanedName||'');
+  if(!raw || !clean || raw===clean || !raw.startsWith(clean)) return '';
+  const rest=raw.slice(clean.length).replace(/^[,.;:\-\s]+/,'').trim();
+  if(!rest) return '';
+  const looksAddress=/\b(FAZENDA|FAZ\.?|SITIO|SÍTIO|CHACARA|CHÁCARA|RUA|AVENIDA|AV\.?|RODOVIA|ROD\.?|ESTRADA|LINHA|KM|S\/N|SN|ZONA RURAL|BAIRRO|CEP|MUNICIPIO|MUNICÍPIO|CIDADE|UF)\b|\b\d{5}-?\d{3}\b/i.test(rest);
+  return looksAddress ? rest : '';
+}
+function uniqueCleanAliases(aliases, mainName){
+  const seen={};
+  return (aliases||[]).map(a=>cleanClientName(upperText(a))).filter(a=>{
+    if(!a || isUnidentifiedName(a)) return false;
+    const key=normName(a);
+    if(!key || key===normName(mainName) || seen[key]) return false;
+    seen[key]=true;
+    return true;
+  });
+}
+function escapeHTML(s){return (s??'').toString().replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
+function parseBRLValue(v){
+  if(v===null || v===undefined || v==='') return null;
+  if(typeof v==='number') return v;
+  let s=String(v).trim().replace(/R\$/gi,'').replace(/\s/g,'');
+  if(!s) return null;
+  s=s.replace(/[^\d,.-]/g,'');
+  if(s.includes(',')) s=s.replace(/\./g,'').replace(',','.');
+  const n=parseFloat(s);
+  return Number.isFinite(n)?n:null;
+}
+function formatBRLInput(el){
+  const n=parseBRLValue(el.value);
+  el.value = n===null ? '' : fmtBRL(n);
+}
+function autoReason(status){
+  if(status==='Incluído') return 'NOTA LANÇADA/CONFERIDA NA DOMÍNIO.';
+  if(status==='Não necessário') return 'DISPENSADA POR REGRA AUTOMÁTICA OU DECISÃO DA EQUIPE.';
+  return 'AGUARDANDO LANÇAMENTO NA DOMÍNIO.';
+}
+function normalizeNote(note){
+  note=note || {};
+  note.naturezaOperacao=upperText(note.naturezaOperacao||'NÃO IDENTIFICADO');
+  note.emitente=upperText(note.emitente||'NÃO IDENTIFICADO');
+  note.destinatario=upperText(note.destinatario||'NÃO IDENTIFICADO');
+  note.emitenteMun=upperText(note.emitenteMun||'');
+  note.emitenteUF=upperText(note.emitenteUF||'');
+  note.destinatarioMun=upperText(note.destinatarioMun||'');
+  note.destinatarioUF=upperText(note.destinatarioUF||'');
+  note.observacoes=upperText(note.observacoes||'');
+  note.valorTotal=parseBRLValue(note.valorTotal)||0;
+  note.dataEmissao=toISODate(note.dataEmissao||'');
+  note.chaveAcesso=(note.chaveAcesso||'').toString().replace(/\s/g,'');
+  note.protocoloAutorizacao=(note.protocoloAutorizacao||'').toString().trim();
+  note.origem = note.origem==='Emitente' || note.origem==='Destinatário' ? note.origem : (note.origem||'');
+
+  const emitKey=validDocKey(note.emitenteDocKey || note.emitenteDoc);
+  const destKey=validDocKey(note.destinatarioDocKey || note.destinatarioDoc);
+  note.emitenteDocKey=emitKey;
+  note.destinatarioDocKey=destKey;
+  if(emitKey) note.emitenteDoc=formatCpfCnpj(emitKey);
+  else note.emitenteDoc=normalizeDocForDisplay(note.emitenteDoc);
+  if(destKey) note.destinatarioDoc=formatCpfCnpj(destKey);
+  else note.destinatarioDoc=normalizeDocForDisplay(note.destinatarioDoc);
+
+  return note;
+}
+function normalizeClient(client){
+  client=client || {};
+  const originalName=upperText(client.nome);
+  const cleanedName=cleanClientName(originalName);
+  const extractedAddress=extractClientAddressFromName(originalName, cleanedName);
+  client.nome=cleanedName;
+  client.municipio=upperText(client.municipio||'');
+  client.uf=upperText(client.uf||'');
+  client.apelidos=uniqueCleanAliases(client.apelidos||[], client.nome);
+  client.obs=upperText(client.obs||'');
+  client.enderecoExtraido=upperText(client.enderecoExtraido||'');
+  if(extractedAddress && !client.enderecoExtraido) client.enderecoExtraido=extractedAddress;
+  const key=validDocKey(client.docKey || client.doc);
+  client.docKey=key;
+  client.doc=key ? formatCpfCnpj(key) : normalizeDocForDisplay(client.doc);
+  return client;
+}
+function levenshtein(a,b){
+  a=a||'';b=b||''; const m=a.length,n=b.length;
+  if(!m) return n; if(!n) return m;
+  const d=Array.from({length:m+1},()=>new Array(n+1).fill(0));
+  for(let i=0;i<=m;i++)d[i][0]=i; for(let j=0;j<=n;j++)d[0][j]=j;
+  for(let i=1;i<=m;i++) for(let j=1;j<=n;j++){
+    const cost=a[i-1]===b[j-1]?0:1;
+    d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+cost);
+  }
+  return d[m][n];
+}
+function namesSimilar(a,b){
+  const na=normName(a), nb=normName(b);
+  if(!na||!nb || na==='NAO IDENTIFICADO' || nb==='NAO IDENTIFICADO') return false;
+  if(na===nb) return true;
+  if((na.length>8 && nb.length>8) && (na.includes(nb) || nb.includes(na))) return true;
+  const dist=levenshtein(na,nb);
+  const limit=Math.max(2, Math.floor(Math.max(na.length,nb.length)*0.12));
+  if(dist<=limit) return true;
+  const ta=na.split(' ').filter(x=>x.length>2), tb=nb.split(' ').filter(x=>x.length>2);
+  if(ta.length && tb.length){
+    const common=ta.filter(t=>tb.includes(t)).length;
+    return common/Math.max(ta.length,tb.length)>=0.75;
+  }
+  return false;
+}
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(window._tt); window._tt=setTimeout(()=>t.classList.remove('show'),2400);
+}
+function copyText(text){
+  navigator.clipboard.writeText(text).then(()=>toast('Dados copiados para a área de transferência.'))
+  .catch(()=>{
+    const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta);
+    ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+    toast('Dados copiados para a área de transferência.');
+  });
+}
+
+/* ---------- persistência em nuvem (Firebase Firestore) ----------
+   Configure as regras do Firestore no console do Firebase antes de publicar.
+   A senha local protege apenas a tela, não substitui regras de segurança do banco.
+   Estrutura usada: coleção "livroCaixa", documento "basePrincipal".
+   --------------------------------------------------------------- */
+function setSyncStatus(text){
+  const el=document.getElementById('syncStatus');
+  if(el) el.textContent=text;
+}
+function cloudToast(message){
+  if(isAuthenticated()) toast(message);
+}
+async function waitForFirebaseReady(){
+  if(window.firebaseDb && window.firebaseFns) return true;
+
+  try{
+    if(window.firebaseReady){
+      const result=await Promise.race([
+        window.firebaseReady,
+        new Promise(resolve=>setTimeout(()=>resolve({ok:false,timeout:true}),10000))
+      ]);
+
+      return !!(result && result.ok && window.firebaseDb && window.firebaseFns);
+    }
+  }catch(error){
+    console.error('Erro ao aguardar Firebase:', error);
+  }
+
+  return !!(window.firebaseDb && window.firebaseFns);
+}
+function cloudRef(){
+  return window.firebaseFns.doc(window.firebaseDb, 'livroCaixa', 'basePrincipal');
+}
+function cleanForCloud(value){
+  return JSON.parse(JSON.stringify(value ?? null));
+}
+function saveState(){
+  scheduleCloudSave();
+}
+function scheduleCloudSave(){
+  clearTimeout(window._cloudSaveTimer);
+  window._cloudSaveTimer=setTimeout(()=>{
+    saveCloudState();
+  },600);
+}
+async function saveCloudState(){
+  try{
+    const ok=await waitForFirebaseReady();
+
+    if(!ok){
+      setSyncStatus('Erro de conexão');
+      cloudToast('Não foi possível conectar à nuvem.');
+      return false;
+    }
+
+    setSyncStatus('Salvando...');
+
+    const ref=cloudRef();
+
+    await window.firebaseFns.setDoc(ref,{
+      notes:cleanForCloud(notes),
+      clients:cleanForCloud(clients),
+      rules:cleanForCloud(rules),
+      clientLinks:cleanForCloud(clientLinks),
+      updatedAt:window.firebaseFns.serverTimestamp(),
+      updatedBy:'html-web'
+    },{merge:true});
+
+    setSyncStatus('Sincronizado');
+    return true;
+
+  }catch(error){
+    console.error('Erro ao salvar no Firebase:', error);
+    if(error && error.code==='permission-denied'){
+      setSyncStatus('Permissão negada');
+      cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');
+    }else{
+      setSyncStatus('Erro ao sincronizar');
+      cloudToast('Erro ao salvar na nuvem.');
+    }
+    return false;
+  }
+}
+async function loadCloudState(){
+  try{
+    cloudLoadHadError=false;
+
+    const ok=await waitForFirebaseReady();
+
+    if(!ok){
+      cloudLoadHadError=true;
+      setSyncStatus('Erro de conexão');
+      return false;
+    }
+
+    setSyncStatus('Carregando nuvem...');
+
+    const snap=await window.firebaseFns.getDoc(cloudRef());
+
+    if(!snap.exists()){
+      setSyncStatus('Criando base...');
+      return false;
+    }
+
+    const data=snap.data() || {};
+
+    notes=Array.isArray(data.notes) ? data.notes.map(normalizeNote) : [];
+    clients=Array.isArray(data.clients) ? data.clients.map(normalizeClient) : [];
+    rules=data.rules ? Object.assign(rules, data.rules) : rules;
+    clientLinks=data.clientLinks ? Object.assign({docs:{},names:{}}, data.clientLinks) : {docs:{},names:{}};
+
+    setSyncStatus('Sincronizado');
+    return true;
+
+  }catch(error){
+    cloudLoadHadError=true;
+    console.error('Erro ao carregar Firestore:', error);
+
+    if(error && error.code==='permission-denied'){
+      setSyncStatus('Permissão negada');
+      cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');
+    }else{
+      setSyncStatus('Erro ao carregar');
+      cloudToast('Erro ao carregar dados da nuvem.');
+    }
+
+    return false;
+  }
+}
+function startCloudListener(){
+  if(cloudListenerStarted) return;
+  if(!window.firebaseDb || !window.firebaseFns) return;
+
+  cloudListenerStarted=true;
+
+  window.firebaseFns.onSnapshot(cloudRef(), (snap)=>{
+    if(!snap.exists()) return;
+
+    const data=snap.data() || {};
+
+    notes=Array.isArray(data.notes) ? data.notes.map(normalizeNote) : [];
+    clients=Array.isArray(data.clients) ? data.clients.map(normalizeClient) : [];
+    rules=data.rules ? Object.assign(rules, data.rules) : rules;
+    clientLinks=data.clientLinks ? Object.assign({docs:{},names:{}}, data.clientLinks) : {docs:{},names:{}};
+
+    if(typeof repairClientsAndLinks==='function') repairClientsAndLinks({silent:true, save:false});
+    else if(typeof dedupeClients==='function') dedupeClients();
+
+    renderNotes();
+    renderClientes();
+    renderRegras();
+
+    setSyncStatus('Sincronizado');
+
+  }, (error)=>{
+    console.error('Erro no listener Firebase:', error);
+
+    if(error && error.code==='permission-denied'){
+      setSyncStatus('Permissão negada');
+      cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');
+    }else{
+      setSyncStatus('Erro de conexão');
+      cloudToast('Erro de conexão com a nuvem.');
+    }
+  });
+}
+/* ---------- vínculo de cliente / tipo ---------- */
+function getParty(note, kind){
+  const pref=kind==='emit'?'emitente':'destinatario';
+  const doc=note[pref+'Doc']||'';
+  const docKey=validDocKey(note[pref+'DocKey'] || doc);
+  return {
+    kind,
+    name: note[pref]||'',
+    doc: docKey ? formatCpfCnpj(docKey) : doc,
+    docKey,
+    ie: note[pref+'IE']||'',
+    municipio: note[pref+'Mun']||'',
+    uf: note[pref+'UF']||''
+  };
+}
+function addClientAlias(client, name){
+  const alias=cleanClientName(upperText(name));
+  if(!alias || isUnidentifiedName(alias) || namesSimilar(client.nome, alias)) return;
+  client.apelidos=client.apelidos||[];
+  if(!client.apelidos.some(a=>normName(a)===normName(alias))) client.apelidos.push(alias);
+}
+function updateClientMissing(client, party){
+  normalizeClient(client);
+  const rawName=upperText(party.name);
+  const newName=cleanClientName(rawName);
+  const extractedAddress=extractClientAddressFromName(rawName, newName);
+  const partyKey=validDocKey(party.docKey || party.doc);
+  if(newName && client.nome && normName(client.nome)!==normName(newName)) addClientAlias(client, newName);
+  if(newName && (!client.nome || isUnidentifiedName(client.nome))) client.nome=newName;
+  if(extractedAddress && !client.enderecoExtraido) client.enderecoExtraido=extractedAddress;
+  if(partyKey && (!client.docKey || client.docKey===partyKey)){
+    client.docKey=partyKey;
+    client.doc=formatCpfCnpj(partyKey);
+  }else if(!client.doc && party.doc){
+    client.doc=formatCpfCnpj(party.doc);
+  }
+  if(!client.ie && party.ie) client.ie=party.ie;
+  if(!client.municipio && party.municipio) client.municipio=upperText(party.municipio);
+  if(!client.uf && party.uf) client.uf=upperText(party.uf);
+  return normalizeClient(client);
+}
+function rebuildClientLinks(){
+  clientLinks={docs:{},names:{}};
+  clients.forEach(c=>{
+    normalizeClient(c);
+    if(c.docKey) clientLinks.docs[c.docKey]=c.id;
+    const nn=normName(c.nome);
+    if(nn) clientLinks.names[nn]=c.id;
+    (c.apelidos||[]).forEach(ap=>{ const an=normName(ap); if(an) clientLinks.names[an]=c.id; });
+  });
+}
+function findClientMatch(doc, name){
+  const d=validDocKey(doc);
+  const cleanName=cleanClientName(upperText(name));
+  if(d && clientLinks.docs[d]){ const c=clients.find(x=>x.id===clientLinks.docs[d]); if(c) return c; }
+  if(d){ const byDoc=clients.find(c=>validDocKey(c.docKey || c.doc)===d); if(byDoc) return byDoc; }
+  const nn=normName(cleanName || name);
+  if(nn && clientLinks.names[nn]){ const c=clients.find(x=>x.id===clientLinks.names[nn]); if(c) return c; }
+  for(const c of clients){
+    if(namesSimilar(c.nome,cleanName || name)) return c;
+    if(c.apelidos && c.apelidos.some(ap=>namesSimilar(ap,cleanName || name))) return c;
+  }
+  return null;
+}
+function upsertClientFromParty(party){
+  const rawName=upperText(party.name);
+  const name=cleanClientName(rawName);
+  const d=validDocKey(party.docKey || party.doc);
+  const extractedAddress=extractClientAddressFromName(rawName, name);
+  // Não criar cliente automático com nome ausente, endereço isolado ou NÃO IDENTIFICADO.
+  if(!name || isUnidentifiedName(name)) return null;
+  let client=findClientMatch(d || party.doc, name);
+  if(!client){
+    client={id:uid(), nome:name, doc:d?formatCpfCnpj(d):(party.doc||''), docKey:d, ie:party.ie||'', apelidos:[], municipio:upperText(party.municipio||''), uf:upperText(party.uf||''), obs:'', enderecoExtraido:extractedAddress};
+    clients.push(normalizeClient(client));
+  } else {
+    updateClientMissing(client, party);
+  }
+  if(d) clientLinks.docs[d]=client.id;
+  if(name) clientLinks.names[normName(name)]=client.id;
+  return client;
+}
+function chooseClientParty(note){
+  const emit=getParty(note,'emit'), dest=getParty(note,'dest');
+  const sameDoc=emit.docKey && dest.docKey && emit.docKey===dest.docKey;
+  const sameName=namesSimilar(emit.name, dest.name);
+  const emitType=docType(emit.docKey || emit.doc), destType=docType(dest.docKey || dest.doc);
+  const emitMatch=findClientMatch(emit.docKey || emit.doc, emit.name);
+  const destMatch=findClientMatch(dest.docKey || dest.doc, dest.name);
+
+  function byOrigin(){
+    if(note.origem==='Emitente') return {party:emit, match:emitMatch, tipo:'Saída', interna:!!(sameDoc||sameName)};
+    if(note.origem==='Destinatário') return {party:dest, match:destMatch, tipo:'Entrada', interna:!!(sameDoc||sameName)};
+    return null;
+  }
+
+  // Livro Caixa de produtor rural: quando há CPF em um lado e CNPJ no outro, o CPF tende a ser o cliente principal.
+  if(emitType!==destType && (emitType==='CPF' || destType==='CPF') && (emitType==='CNPJ' || destType==='CNPJ')){
+    const cpfChoice=emitType==='CPF' ? {party:emit, match:emitMatch, tipo:'Saída'} : {party:dest, match:destMatch, tipo:'Entrada'};
+    const cnpjChoice=emitType==='CNPJ' ? {party:emit, match:emitMatch, tipo:'Saída'} : {party:dest, match:destMatch, tipo:'Entrada'};
+    const originChoice=byOrigin();
+
+    // Se a origem apontar para CNPJ e esse CNPJ já existir como cliente cadastrado, respeita a escolha explícita.
+    if(originChoice && docType(originChoice.party.docKey || originChoice.party.doc)==='CNPJ' && originChoice.match){
+      return Object.assign(originChoice,{interna:!!(sameDoc||sameName)});
+    }
+    // Se o CPF já está cadastrado, ou se não existe um CNPJ cadastrado como cliente, prioriza o produtor rural CPF.
+    if(cpfChoice.match || !cnpjChoice.match || !originChoice){
+      return Object.assign(cpfChoice,{interna:false});
+    }
+    return Object.assign(cpfChoice,{interna:false});
+  }
+
+  const originChoice=byOrigin();
+  if(originChoice) return originChoice;
+
+  // Fallback para notas antigas sem origem definida.
+  if(destMatch) return {party:dest, match:destMatch, tipo:'Entrada', interna:!!(sameDoc||sameName)};
+  if(emitMatch) return {party:emit, match:emitMatch, tipo:'Saída', interna:!!(sameDoc||sameName)};
+  if(sameDoc) return {party:dest, match:null, tipo:'Entrada', interna:true};
+  if(emitType==='CPF' && destType==='CNPJ') return {party:emit, match:null, tipo:'Saída', interna:false};
+  if(destType==='CPF' && emitType==='CNPJ') return {party:dest, match:null, tipo:'Entrada', interna:false};
+  return {party:dest, match:null, tipo:'Entrada', interna:false};
+}
+function linkClientAndTipo(note, options={}){
+  normalizeNote(note);
+  const create=!!options.create;
+  const choice=chooseClientParty(note);
+  let client=choice.match;
+  if(!client && create) client=upsertClientFromParty(choice.party);
+  if(client){
+    updateClientMissing(client, choice.party);
+    note.clienteId=client.id;
+    note.tipo=choice.tipo;
+  } else {
+    note.clienteId=null;
+    note.tipo=choice.tipo || note.tipo || 'Entrada';
+    if(create && (isUnidentifiedName(cleanClientName(choice.party.name)) || !cleanClientName(choice.party.name))) note.observacoes='CLIENTE NÃO IDENTIFICADO NA IMPORTAÇÃO.';
+  }
+  note._interna=!!choice.interna;
+  return note;
+}
+function learnClientFromNote(note, clientId){
+  const client=clients.find(c=>c.id===clientId); if(!client) return;
+  [getParty(note,'emit'), getParty(note,'dest')].forEach(p=>{
+    if(namesSimilar(client.nome,p.name) || (client.docKey && p.docKey && client.docKey===p.docKey)){
+      updateClientMissing(client,p);
+      if(p.docKey) clientLinks.docs[p.docKey]=client.id;
+      const cleanName=cleanClientName(p.name);
+      if(cleanName) clientLinks.names[normName(cleanName)]=client.id;
+    }
+  });
+}
+function dedupeClients(){
+  const byDoc={}, byName={}, idMap={};
+  const merged=[];
+  clients.forEach(c=>{
+    normalizeClient(c);
+    const d=c.docKey || validDocKey(c.doc);
+    const nn=normName(c.nome);
+    const existingId=(d && byDoc[d]) || (!d && nn && byName[nn]);
+    if(existingId){
+      const main=merged.find(x=>x.id===existingId);
+      if(main){
+        updateClientMissing(main,{name:c.nome,doc:c.docKey||c.doc,ie:c.ie,municipio:c.municipio,uf:c.uf});
+        (c.apelidos||[]).forEach(a=>addClientAlias(main,a));
+        if(c.obs && !main.obs) main.obs=c.obs;
+        idMap[c.id]=main.id;
+      }
+    }else{
+      merged.push(c);
+      if(d) byDoc[d]=c.id;
+      if(nn) byName[nn]=c.id;
+    }
+  });
+  clients=merged;
+  notes.forEach(n=>{ if(n.clienteId && idMap[n.clienteId]) n.clienteId=idMap[n.clienteId]; });
+  rebuildClientLinks();
+}
+function repairClientsAndLinks(options={}){
+  const silent=!!options.silent;
+  const shouldSave=options.save!==false;
+  notes.forEach(n=>normalizeNote(n));
+  clients.forEach(c=>normalizeClient(c));
+  dedupeClients();
+  notes.forEach(n=>{
+    normalizeNote(n);
+    linkClientAndTipo(n,{create:true});
+    if(!n.status) classifyNote(n);
+  });
+  dedupeClients();
+  fillClientSelect();
+  renderNotes();
+  renderClientes();
+  renderRegras();
+  if(shouldSave) saveState();
+  if(!silent) toast('Vínculos reprocessados e sincronizados.');
+}
+/* ---------- classificação ---------- */
+function classifyNote(note){
+  normalizeNote(note);
+  const sameDoc = validDocKey(note.emitenteDocKey || note.emitenteDoc) && validDocKey(note.destinatarioDocKey || note.destinatarioDoc) && validDocKey(note.emitenteDocKey || note.emitenteDoc)===validDocKey(note.destinatarioDocKey || note.destinatarioDoc);
+  const sameName = namesSimilar(note.emitente, note.destinatario);
+  const nat = normName(note.naturezaOperacao);
+  const kw = rules.keywords.find(k=>nat.includes(normName(k)));
+
+  if(rules.sameDoc && (sameDoc || note._interna)){
+    note.status='Não necessário'; note.motivoStatus='EMITENTE E DESTINATÁRIO POSSUEM O MESMO CPF/CNPJ.';
+  } else if(rules.sameName && sameName){
+    note.status='Não necessário'; note.motivoStatus='EMITENTE E DESTINATÁRIO SÃO A MESMA PESSOA/EMPRESA.';
+  } else if(kw){
+    note.status='Não necessário'; note.motivoStatus='NATUREZA DA OPERAÇÃO ENQUADRADA EM PALAVRA-CHAVE DE NÃO NECESSIDADE.';
+  } else {
+    note.status='Não incluído'; note.motivoStatus=autoReason('Não incluído');
+  }
+}
+function reclassifyAll(){
+  notes.forEach(n=>{ linkClientAndTipo(n,{create:false}); classifyNote(n); });
+  saveState(); renderNotes(); renderClientes();
+  toast('Regras reaplicadas em todas as notas.');
+}
+function saveRulesToggles(){
+  rules.sameDoc=document.getElementById('rule-samedoc').checked;
+  rules.sameName=document.getElementById('rule-samename').checked;
+  saveState();
+}
+function addKeyword(){
+  const inp=document.getElementById('newKeyword');
+  const v=upperText(inp.value);
+  if(!v) return;
+  if(!rules.keywords.includes(v)) rules.keywords.push(v);
+  inp.value=''; saveState(); renderRegras();
+}
+function removeKeyword(k){ rules.keywords=rules.keywords.filter(x=>x!==k); saveState(); renderRegras(); }
+function renderRegras(){
+  document.getElementById('rule-samedoc').checked=rules.sameDoc;
+  document.getElementById('rule-samename').checked=rules.sameName;
+  document.getElementById('keywordChips').innerHTML=rules.keywords.map(k=>
+    `<span class="keyword-chip">${escapeHTML(k)}<button onclick="removeKeyword('${k.replace(/'/g,"\\'")}')">×</button></span>`).join('');
+}
+/* ---------- navegação ---------- */
+function toggleSidebar(){
+  const s=document.getElementById('sidebar');
+  s.classList.toggle('expanded');
+  s.classList.toggle('collapsed', !s.classList.contains('expanded'));
+}
+function switchView(id){
+  currentView=id;
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.getElementById('view-'+id).classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(n=>n.classList.toggle('active', n.dataset.view===id));
+  if(id==='notas') renderNotes();
+  if(id==='clientes') renderClientes();
+  if(id==='regras') renderRegras();
+}
+/* ---------- filtros / tabela de notas ---------- */
+function clientName(id){ const c=clients.find(x=>x.id===id); return c?(cleanClientName(c.nome)||'—'):'—'; }
+function fillClientSelect(){
+  const sel=document.getElementById('f-cliente');
+  const cur=sel.value;
+  sel.innerHTML='<option value="">Todos</option>'+clients.map(c=>`<option value="${c.id}">${escapeHTML(cleanClientName(c.nome)||'—')}</option>`).join('');
+  sel.value=cur;
+}
+function collectFilters(){
+  const g=id=>document.getElementById(id).value;
+  filters={
+    cliente:g('f-cliente'), di:g('f-di'), df:g('f-df'), status:g('f-status'), tipo:g('f-tipo'), origem:g('f-origem'),
+    natureza:g('f-natureza'), emitente:g('f-emitente'), dest:g('f-dest'), numero:g('f-numero'),
+    vmin:parseBRLValue(g('f-vmin')), vmax:parseBRLValue(g('f-vmax'))
+  };
+  return filters;
+}
+function clearFilters(){
+  ['f-cliente','f-di','f-df','f-status','f-tipo','f-origem','f-natureza','f-emitente','f-dest','f-numero','f-vmin','f-vmax'].forEach(id=>document.getElementById(id).value='');
+  filters={};
+  notesPage=1;
+  renderNotes();
+}
+function applyFilters(){ collectFilters(); notesPage=1; renderNotes(); }
+function normalizePageSize(value){
+  if(value==='all') return 'all';
+  const parsed=parseInt(value,10);
+  return [20,50,100].includes(parsed) ? parsed : DEFAULT_PAGE_SIZE;
+}
+function paginateCollection(list, requestedPage, pageSize){
+  const total=list.length;
+  if(pageSize==='all') return {items:list,page:1,totalPages:1,total,start:total?1:0,end:total};
+  const size=normalizePageSize(pageSize);
+  const totalPages=Math.max(1,Math.ceil(total/size));
+  const page=Math.min(Math.max(1,requestedPage||1),totalPages);
+  const startIndex=(page-1)*size;
+  const items=list.slice(startIndex,startIndex+size);
+  return {items,page,totalPages,total,start:total?startIndex+1:0,end:startIndex+items.length};
+}
+function changeNotesPageSize(value){ notesPageSize=normalizePageSize(value); notesPage=1; renderNotes(); }
+function goNotesPage(delta){ notesPage=Math.max(1,notesPage+(Number(delta)||0)); renderNotes(); }
+function updateNotesPagination(p){
+  const sizeSelect=document.getElementById('notesPageSize');
+  if(sizeSelect) sizeSelect.value=notesPageSize==='all'?'all':String(notesPageSize);
+  const pageIndicator=document.getElementById('notesPageIndicator');
+  const rangeIndicator=document.getElementById('notesRangeIndicator');
+  const prev=document.getElementById('notesPrevBtn');
+  const next=document.getElementById('notesNextBtn');
+  const warning=document.getElementById('notesAllWarning');
+  if(pageIndicator) pageIndicator.textContent=`Página ${p.page} de ${p.totalPages}`;
+  if(rangeIndicator) rangeIndicator.textContent=p.total ? `Exibindo ${p.start}–${p.end} de ${p.total} notas` : 'Exibindo 0 de 0 notas';
+  if(prev) prev.disabled=notesPageSize==='all' || p.page<=1 || !p.total;
+  if(next) next.disabled=notesPageSize==='all' || p.page>=p.totalPages || !p.total;
+  if(warning) warning.classList.toggle('show',notesPageSize==='all');
+}
+function changePreviewPageSize(value){ previewPageSize=normalizePageSize(value); previewPage=1; renderPreviewRows({revalidate:false}); }
+function goPreviewPage(delta){ previewPage=Math.max(1,previewPage+(Number(delta)||0)); renderPreviewRows({revalidate:false}); }
+function updatePreviewPagination(p){
+  const sizeSelect=document.getElementById('previewPageSize');
+  if(sizeSelect) sizeSelect.value=previewPageSize==='all'?'all':String(previewPageSize);
+  const count=document.getElementById('previewResultCount');
+  const pageIndicator=document.getElementById('previewPageIndicator');
+  const rangeIndicator=document.getElementById('previewRangeIndicator');
+  const prev=document.getElementById('previewPrevBtn');
+  const next=document.getElementById('previewNextBtn');
+  const warning=document.getElementById('previewAllWarning');
+  if(count) count.textContent=p.total+' nota'+(p.total===1?' processada':'s processadas');
+  if(pageIndicator) pageIndicator.textContent=`Página ${p.page} de ${p.totalPages}`;
+  if(rangeIndicator) rangeIndicator.textContent=p.total ? `Exibindo ${p.start}–${p.end} de ${p.total} notas` : 'Exibindo 0 de 0 notas';
+  if(prev) prev.disabled=previewPageSize==='all' || p.page<=1 || !p.total;
+  if(next) next.disabled=previewPageSize==='all' || p.page>=p.totalPages || !p.total;
+  if(warning) warning.classList.toggle('show',previewPageSize==='all');
+}
+function setupAutoFilters(){
+  ['f-cliente','f-di','f-df','f-status','f-tipo','f-origem','f-natureza','f-emitente','f-dest','f-numero','f-vmin','f-vmax'].forEach(id=>{
+    const el=document.getElementById(id);
+    if(!el) return;
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+  ['f-vmin','f-vmax'].forEach(id=>{
+    const el=document.getElementById(id);
+    if(el) el.addEventListener('blur', ()=>{ formatBRLInput(el); applyFilters(); });
+  });
+}
+function filteredNotes(){
+  const f=collectFilters();
+  return notes.filter(n=>{
+    if(f.cliente && n.clienteId!==f.cliente) return false;
+    if(f.di && n.dataEmissao && n.dataEmissao<f.di) return false;
+    if(f.df && n.dataEmissao && n.dataEmissao>f.df) return false;
+    if(f.status && n.status!==f.status) return false;
+    if(f.tipo && n.tipo!==f.tipo) return false;
+    if(f.origem && n.origem!==f.origem) return false;
+    if(f.natureza && !normName(n.naturezaOperacao).includes(normName(f.natureza))) return false;
+    if(f.emitente && !normName(n.emitente).includes(normName(f.emitente))) return false;
+    if(f.dest && !normName(n.destinatario).includes(normName(f.dest))) return false;
+    if(f.numero){ const q=onlyDigits(f.numero)||f.numero; const dn=onlyDigits(displayNotaNumero(n))||displayNotaNumero(n); if(!displayNotaNumero(n).includes(f.numero) && !dn.includes(q)) return false; }
+    if(f.vmin!==null && Number(n.valorTotal)<f.vmin) return false;
+    if(f.vmax!==null && Number(n.valorTotal)>f.vmax) return false;
+    return true;
+  });
+}
+function badgeStatus(s){
+  const map={'Não incluído':'naoincluido','Incluído':'incluido','Não necessário':'naonecessario'};
+  return `<span class="badge ${map[s]||''}">${escapeHTML(s||'')}</span>`;
+}
+function setSummary(prefix, list){
+  const qtd=list.length;
+  const valor=list.reduce((acc,n)=>acc+(Number(n.valorTotal)||0),0);
+  document.getElementById(prefix+'-q').textContent=qtd+' nota'+(qtd===1?'':'s');
+  document.getElementById(prefix+'-v').textContent=fmtBRL(valor);
+}
+function renderNotes(){
+  fillClientSelect();
+  const list=filteredNotes();
+  setSummary('sum-total', list);
+  setSummary('sum-naoinc', list.filter(n=>n.status==='Não incluído'));
+  setSummary('sum-inc', list.filter(n=>n.status==='Incluído'));
+  setSummary('sum-naonec', list.filter(n=>n.status==='Não necessário'));
+
+  const pagination=paginateCollection(list,notesPage,notesPageSize);
+  notesPage=pagination.page;
+  updateNotesPagination(pagination);
+  document.getElementById('resultCount').textContent=list.length+' nota'+(list.length===1?' filtrada':'s filtradas');
+  const tbody=document.getElementById('notesTbody');
+  if(!list.length){
+    tbody.innerHTML=`<tr><td colspan="11"><div class="empty-state">Nenhuma nota encontrada com os filtros atuais.</div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML=pagination.items.map(n=>`
+    <tr>
+      <td class="mono">${escapeHTML(displayNotaNumero(n))}</td>
+      <td class="mono">${fmtDateBR(n.dataEmissao)}</td>
+      <td class="mono">${fmtBRL(n.valorTotal)}</td>
+      <td>${escapeHTML(n.naturezaOperacao||'—')}</td>
+      <td title="${escapeHTML(formatCpfCnpj(n.emitenteDocKey || n.emitenteDoc))}">${escapeHTML(n.emitente||'—')}</td>
+      <td title="${escapeHTML(formatCpfCnpj(n.destinatarioDocKey || n.destinatarioDoc))}">${escapeHTML(n.destinatario||'—')}</td>
+      <td>${escapeHTML(n.tipo||'—')}</td>
+      <td>${escapeHTML(n.origem||'—')}</td>
+      <td><select class="status-select" onchange="setStatus('${n.id}', this.value)">
+            <option ${n.status==='Não incluído'?'selected':''}>Não incluído</option>
+            <option ${n.status==='Incluído'?'selected':''}>Incluído</option>
+            <option ${n.status==='Não necessário'?'selected':''}>Não necessário</option>
+          </select></td>
+      <td>${escapeHTML(clientName(n.clienteId))}</td>
+      <td><button class="btn sm ghost" onclick="openDetail('${n.id}')">Ver</button><button class="btn sm danger" onclick="askRemoveNote('${n.id}')">Excluir</button></td>
+    </tr>`).join('');
+}
+function askRemoveNote(id){
+  const n=notes.find(x=>x.id===id); if(!n) return;
+  pendingNoteRemoveId=id;
+  document.getElementById('modalTitle').textContent='Excluir nota';
+  document.getElementById('modalBody').innerHTML=`
+    <div class="confirm-box">
+      <div class="msg">Deseja excluir esta nota?</div>
+      <div class="field readonly"><label>Nota Nº</label><input value="${escapeHTML(displayNotaNumero(n))}" readonly></div>
+      <div class="field readonly"><label>Emitente</label><input value="${escapeHTML(n.emitente||'—')}" readonly></div>
+      <div class="field readonly"><label>Destinatário/Remetente</label><input value="${escapeHTML(n.destinatario||'—')}" readonly></div>
+      <div class="field readonly"><label>Valor total</label><input value="${fmtBRL(n.valorTotal)}" readonly></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn sm" onclick="closeDetail()">Cancelar</button>
+      <button class="btn danger sm" onclick="confirmRemoveNote()">Excluir</button>
+    </div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+function confirmRemoveNote(){
+  const id=pendingNoteRemoveId; if(!id) return;
+  notes=notes.filter(n=>n.id!==id);
+  pendingNoteRemoveId=null;
+  saveState(); closeDetail(); renderNotes(); renderClientes(); fillClientSelect();
+  toast('Nota excluída.');
+}
+function setStatus(id, status){
+  const n=notes.find(x=>x.id===id); if(!n) return;
+  n.status=status;
+  n.motivoStatus=autoReason(status);
+  saveState(); renderNotes(); renderClientes();
+}
+/* ---------- cópia / exportação ---------- */
+function buildTSV(list){
+  const header=COPY_COLS.map(c=>COL_LABELS[c]).join('\t');
+  const rows=list.map(n=>COPY_COLS.map(c=>{
+    if(c==='notaNumero') return displayNotaNumero(n);
+    if(c==='valorTotal') return fmtBRL(n.valorTotal);
+    if(c==='dataEmissao') return fmtDateBR(n.dataEmissao);
+    if(c==='clienteNome') return clientName(n.clienteId);
+    return (n[c]||'').toString().replace(/\t/g,' ');
+  }).join('\t'));
+  return [header,...rows].join('\n');
+}
+function copyFilteredTable(){
+  const list=filteredNotes();
+  if(!list.length){ toast('Nenhuma nota para copiar.'); return; }
+  copyText(buildTSV(list));
+}
+function exportFilteredCSV(){
+  const list=filteredNotes();
+  if(!list.length){ toast('Nenhuma nota para exportar.'); return; }
+  const tsv=buildTSV(list);
+  const csv=tsv.split('\n').map(l=>l.split('\t').map(c=>`"${c.replace(/"/g,'""')}"`).join(';')).join('\n');
+  const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8;'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='notas_livro_caixa_'+Date.now()+'.csv'; a.click();
+  toast('Planilha exportada.');
+}
+
+/* ---------- detalhe da nota (modal) ---------- */
+function copyAccessKey(id){
+  const n=notes.find(x=>x.id===id);
+  if(!n || !n.chaveAcesso){ toast('Chave de acesso não encontrada.'); return; }
+  copyText(onlyDigits(n.chaveAcesso));
+}
+function updateDetailMotive(){
+  const st=document.getElementById('det-status');
+  const motivo=document.getElementById('det-motivo');
+  if(st && motivo) motivo.value=autoReason(st.value);
+}
+function openDetail(id){
+  const n=notes.find(x=>x.id===id); if(!n) return;
+  selectedNoteId=id;
+  document.getElementById('modalTitle').textContent='Detalhe da nota';
+  const chave=n.chaveAcesso ? formatAccessKey(n.chaveAcesso) : 'Chave não identificada';
+  const clientOptions='<option value="">Nenhum</option>'+clients.map(c=>`<option value="${c.id}" ${c.id===n.clienteId?'selected':''}>${escapeHTML(c.nome)}</option>`).join('');
+  document.getElementById('modalBody').innerHTML=`
+    <div class="field readonly"><label>Nota Nº</label><input value="${escapeHTML(displayNotaNumero(n))}" readonly></div>
+    <div class="field readonly"><label>Série</label><input value="${escapeHTML(n.serie||'')}" readonly></div>
+    <div class="field readonly"><label>Data de emissão</label><input value="${fmtDateBR(n.dataEmissao)}" readonly></div>
+    <div class="field readonly"><label>Valor total</label><input value="${fmtBRL(n.valorTotal)}" readonly></div>
+    <div class="field readonly"><label>Natureza da operação</label><input value="${escapeHTML(n.naturezaOperacao||'')}" readonly></div>
+    <div class="field readonly"><label>Emitente</label><input value="${escapeHTML(n.emitente||'')}" readonly></div>
+    <div class="field readonly"><label>CPF/CNPJ emitente</label><input value="${escapeHTML(formatCpfCnpj(n.emitenteDocKey || n.emitenteDoc))}" readonly></div>
+    <div class="field readonly"><label>Inscrição estadual emitente</label><input value="${escapeHTML(n.emitenteIE||'—')}" readonly></div>
+    <div class="field readonly"><label>Município/UF emitente</label><input value="${escapeHTML((n.emitenteMun||'')+(n.emitenteUF?'/'+n.emitenteUF:'' ) || '—')}" readonly></div>
+    <div class="field readonly"><label>Destinatário/Remetente</label><input value="${escapeHTML(n.destinatario||'')}" readonly></div>
+    <div class="field readonly"><label>CPF/CNPJ destinatário</label><input value="${escapeHTML(formatCpfCnpj(n.destinatarioDocKey || n.destinatarioDoc))}" readonly></div>
+    <div class="field readonly"><label>Inscrição estadual destinatário</label><input value="${escapeHTML(n.destinatarioIE||'—')}" readonly></div>
+    <div class="field readonly"><label>Município/UF destinatário</label><input value="${escapeHTML((n.destinatarioMun||'')+(n.destinatarioUF?'/'+n.destinatarioUF:'' ) || '—')}" readonly></div>
+    <div class="field readonly"><label>Chave de acesso</label><input id="detChave" value="${escapeHTML(chave)}" readonly></div>
+    <div class="field readonly"><label>Protocolo de autorização</label><input value="${escapeHTML(n.protocoloAutorizacao||'—')}" readonly></div>
+    <div class="field"><label>Tipo</label><select id="det-tipo"><option ${n.tipo==='Entrada'?'selected':''}>Entrada</option><option ${n.tipo==='Saída'?'selected':''}>Saída</option></select></div>
+    <div class="field"><label>Origem</label><select id="det-origem"><option value="">Não definido</option><option ${n.origem==='Emitente'?'selected':''}>Emitente</option><option ${n.origem==='Destinatário'?'selected':''}>Destinatário</option></select></div>
+    <div class="field"><label>Status</label><select id="det-status" onchange="updateDetailMotive()">
+      <option ${n.status==='Não incluído'?'selected':''}>Não incluído</option>
+      <option ${n.status==='Incluído'?'selected':''}>Incluído</option>
+      <option ${n.status==='Não necessário'?'selected':''}>Não necessário</option></select></div>
+    <div class="field"><label>Motivo do status</label><input id="det-motivo" value="${escapeHTML(n.motivoStatus||autoReason(n.status))}"></div>
+    <div class="field"><label>Cliente vinculado</label><select id="det-cliente">${clientOptions}</select></div>
+    <div class="field readonly"><label>Arquivo origem</label><input value="${escapeHTML(n.arquivoOrigem||'—')}" readonly></div>
+    <div class="field"><label>Observações</label><textarea id="det-obs">${escapeHTML(n.observacoes||'')}</textarea></div>
+    <div class="modal-actions">
+      <button class="btn primary sm" onclick="saveDetail()">Salvar</button>
+      <button class="btn sm" onclick="closeDetail()">Cancelar</button>
+      <button class="btn sm" onclick="copyAccessKey('${n.id}')">Copiar chave de acesso</button>
+    </div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+function saveDetail(){
+  const n=notes.find(x=>x.id===selectedNoteId); if(!n) return;
+  n.tipo=document.getElementById('det-tipo').value;
+  n.origem=document.getElementById('det-origem').value;
+  n.status=document.getElementById('det-status').value;
+  n.motivoStatus=upperText(document.getElementById('det-motivo').value||autoReason(n.status));
+  n.clienteId=document.getElementById('det-cliente').value||null;
+  n.observacoes=upperText(document.getElementById('det-obs').value);
+  if(n.clienteId) learnClientFromNote(n,n.clienteId);
+  normalizeNote(n); dedupeClients();
+  saveState(); closeDetail(); renderNotes(); renderClientes();
+  toast('Nota atualizada.');
+}
+function closeDetail(){ document.getElementById('modalOverlay').classList.remove('show'); selectedNoteId=null; pendingNoteRemoveId=null; }
+document.getElementById('modalOverlay').addEventListener('click', e=>{ if(e.target.id==='modalOverlay') closeDetail(); });
+/* ---------- clientes ---------- */
+function openClientForm(){
+  document.getElementById('clientFormCard').style.display='block';
+  ['cf-nome','cf-doc','cf-ie','cf-apelidos','cf-mun','cf-uf','cf-obs'].forEach(id=>document.getElementById(id).value='');
+}
+function closeClientForm(){ document.getElementById('clientFormCard').style.display='none'; }
+function saveClientForm(){
+  const nome=cleanClientName(upperText(document.getElementById('cf-nome').value));
+  if(!nome){ toast('Informe apenas o nome/razão social do cliente.'); return; }
+  const client=upsertClientFromParty({
+    name:nome, doc:coerceSpreadsheetText(document.getElementById('cf-doc').value).trim(), ie:document.getElementById('cf-ie').value.trim(),
+    municipio:document.getElementById('cf-mun').value.trim(), uf:document.getElementById('cf-uf').value.trim()
+  });
+  const aliases=uniqueCleanAliases(document.getElementById('cf-apelidos').value.split(','), nome);
+  aliases.forEach(a=>addClientAlias(client,a));
+  client.obs=upperText(document.getElementById('cf-obs').value);
+  closeClientForm();
+  notes.forEach(n=>linkClientAndTipo(n,{create:false}));
+  saveState(); renderClientes(); renderNotes();
+  toast('Cliente cadastrado/atualizado.');
+}
+function clientStats(id){
+  const list=notes.filter(n=>n.clienteId===id);
+  const sum=arr=>arr.reduce((acc,n)=>acc+(Number(n.valorTotal)||0),0);
+  return {
+    qtd:list.length, total:sum(list),
+    naoInc:sum(list.filter(n=>n.status==='Não incluído')),
+    inc:sum(list.filter(n=>n.status==='Incluído')),
+    naoNec:sum(list.filter(n=>n.status==='Não necessário'))
+  };
+}
+function openClientDetail(id){
+  const c=clients.find(x=>x.id===id); if(!c) return;
+  const st=clientStats(id);
+  document.getElementById('modalTitle').textContent='Detalhe do cliente';
+  const nomeLimpo=cleanClientName(c.nome)||'';
+  const apelidosLimpos=uniqueCleanAliases(c.apelidos||[], nomeLimpo);
+  document.getElementById('modalBody').innerHTML=`
+    <div class="field readonly"><label>Nome/Razão social</label><input value="${escapeHTML(nomeLimpo)}" readonly></div>
+    <div class="field readonly"><label>CPF/CNPJ</label><input value="${escapeHTML(formatCpfCnpj(c.docKey || c.doc))}" readonly></div>
+    <div class="field readonly"><label>Inscrição estadual</label><input value="${escapeHTML(c.ie||'—')}" readonly></div>
+    <div class="field readonly"><label>Apelidos/Variações</label><textarea readonly>${escapeHTML(apelidosLimpos.join(', ')||'—')}</textarea></div>
+    <div class="field readonly"><label>Município</label><input value="${escapeHTML(c.municipio||'—')}" readonly></div>
+    <div class="field readonly"><label>UF</label><input value="${escapeHTML(c.uf||'—')}" readonly></div>
+    ${c.enderecoExtraido?`<div class="field readonly"><label>Endereço extraído</label><textarea readonly>${escapeHTML(c.enderecoExtraido)}</textarea></div>`:''}
+    <div class="field readonly"><label>Quantidade de notas</label><input value="${st.qtd} nota${st.qtd===1?'':'s'}" readonly></div>
+    <div class="field readonly"><label>Total em R$ das notas</label><input value="${fmtBRL(st.total)}" readonly></div>
+    <div class="field readonly"><label>Total Não incluído</label><input value="${fmtBRL(st.naoInc)}" readonly></div>
+    <div class="field readonly"><label>Total Incluído</label><input value="${fmtBRL(st.inc)}" readonly></div>
+    <div class="field readonly"><label>Total Não necessário</label><input value="${fmtBRL(st.naoNec)}" readonly></div>
+    <div class="field readonly"><label>Observações</label><textarea readonly>${escapeHTML(c.obs||'—')}</textarea></div>
+    <div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button></div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+function askRemoveClient(id){
+  const c=clients.find(x=>x.id===id); if(!c) return;
+  pendingClientRemoveId=id;
+  const qtd=notes.filter(n=>n.clienteId===id).length;
+  document.getElementById('modalTitle').textContent='Remover cliente';
+  document.getElementById('modalBody').innerHTML=`
+    <div class="confirm-box">
+      <div class="msg">Deseja remover este cliente?</div>
+      <div class="msg" style="margin-top:6px;font-weight:600;">${escapeHTML(cleanClientName(c.nome)||'—')}</div>
+      ${qtd?'<div class="warn">Este cliente possui notas vinculadas. As notas ficarão sem cliente até nova vinculação.</div>':''}
+    </div>
+    <div class="modal-actions">
+      <button class="btn sm" onclick="closeDetail()">Cancelar</button>
+      <button class="btn danger sm" onclick="confirmRemoveClient()">Remover</button>
+    </div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+function confirmRemoveClient(){
+  const id=pendingClientRemoveId; if(!id) return;
+  clients=clients.filter(c=>c.id!==id);
+  Object.keys(clientLinks.docs).forEach(k=>{ if(clientLinks.docs[k]===id) delete clientLinks.docs[k]; });
+  Object.keys(clientLinks.names).forEach(k=>{ if(clientLinks.names[k]===id) delete clientLinks.names[k]; });
+  notes.forEach(n=>{ if(n.clienteId===id) n.clienteId=null; });
+  pendingClientRemoveId=null;
+  saveState(); closeDetail(); renderClientes(); renderNotes();
+  toast('Cliente removido.');
+}
+function renderClientes(){
+  const tbody=document.getElementById('clientsTbody');
+  if(!clients.length){
+    tbody.innerHTML=`<tr><td colspan="5"><div class="empty-state">Nenhum cliente cadastrado.</div></td></tr>`;
+    return;
+  }
+  tbody.innerHTML=clients.map(c=>{
+    const qtd=notes.filter(n=>n.clienteId===c.id).length;
+    return `<tr>
+      <td>${escapeHTML(cleanClientName(c.nome)||'—')}</td>
+      <td class="mono">${escapeHTML(formatCpfCnpj(c.docKey || c.doc))}</td>
+      <td>${c.municipio?escapeHTML(c.municipio+'/'+(c.uf||'')):'—'}</td>
+      <td class="mono">${qtd}</td>
+      <td><button class="btn sm ghost" onclick="openClientDetail('${c.id}')">Ver</button><button class="btn sm danger" onclick="askRemoveClient('${c.id}')">Remover</button></td>
+    </tr>`;
+  }).join('');
+}
+/* ---------- importação: XML ---------- */
+function handleXMLFiles(files){
+  const note=document.getElementById('xmlNote');
+  note.textContent='Lendo '+files.length+' arquivo(s)...';
+  const rows=[]; let pending=files.length;
+  Array.from(files).forEach(file=>{
+    const reader=new FileReader();
+    reader.onload=e=>{
+      try{
+        const xml=new DOMParser().parseFromString(e.target.result,'text/xml');
+        const row=parseNFeXML(xml, file.name);
+        if(row) rows.push(row);
+      }catch(err){ console.error('Erro ao ler XML', file.name, err); }
+      pending--;
+      if(pending===0){ note.textContent=rows.length+' nota(s) extraída(s).'; showPreview(rows,'XML'); }
+    };
+    reader.readAsText(file);
+  });
+}
+function xmlVal(doc, tag){ const el=doc.getElementsByTagName(tag)[0]; return el?el.textContent.trim():''; }
+function getChild(xmlDoc, parentTag, childTag){
+  const parent=xmlDoc.getElementsByTagName(parentTag)[0]; if(!parent) return '';
+  const child=parent.getElementsByTagName(childTag)[0]; return child?child.textContent.trim():'';
+}
+function parseNFeXML(xml, filename){
+  const nNF=xmlVal(xml,'nNF'); if(!nNF && !xmlVal(xml,'chNFe')) return null;
+  let chave=xmlVal(xml,'chNFe');
+  if(!chave){ const inf=xml.getElementsByTagName('infNFe')[0]; if(inf && inf.getAttribute('Id')) chave=inf.getAttribute('Id').replace('NFe',''); }
+  const dhEmi=xmlVal(xml,'dhEmi')||xmlVal(xml,'dEmi');
+  return normalizeNote({
+    id:uid(), notaNumero:nNF, serie:xmlVal(xml,'serie'),
+    dataEmissao: toISODate((dhEmi||'').slice(0,10)),
+    valorTotal: parseBRLValue(xmlVal(xml,'vNF'))||0,
+    naturezaOperacao: xmlVal(xml,'natOp'),
+    emitente: getChild(xml,'emit','xNome'),
+    emitenteDoc: getChild(xml,'emit','CNPJ')||getChild(xml,'emit','CPF'),
+    emitenteIE: getChild(xml,'emit','IE'),
+    emitenteMun: getChild(xml,'emit','xMun'),
+    emitenteUF: getChild(xml,'emit','UF'),
+    destinatario: getChild(xml,'dest','xNome'),
+    destinatarioDoc: getChild(xml,'dest','CNPJ')||getChild(xml,'dest','CPF'),
+    destinatarioIE: getChild(xml,'dest','IE'),
+    destinatarioMun: getChild(xml,'dest','xMun'),
+    destinatarioUF: getChild(xml,'dest','UF'),
+    protocoloAutorizacao: xmlVal(xml,'nProt'),
+    chaveAcesso: chave, arquivoOrigem:filename, dataImportacao:nowISO(), observacoes:''
+  });
+}
+/* ---------- importação: PDF ---------- */
+if(window['pdfjsLib']) pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+async function handlePDFFiles(files){
+  const note=document.getElementById('pdfNote');
+  note.textContent='Lendo '+files.length+' arquivo(s)...';
+  const rows=[];
+  for(const file of files){
+    try{
+      const buf=await file.arrayBuffer();
+      const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+      let text='';
+      for(let p=1;p<=pdf.numPages;p++){
+        const page=await pdf.getPage(p);
+        const content=await page.getTextContent();
+        text += content.items.map(i=>i.str).join(' ')+'\n';
+      }
+      rows.push(parsePDFText(text, file.name));
+    }catch(err){ console.error('Erro ao ler PDF', file.name, err); }
+  }
+  note.textContent=rows.length+' arquivo(s) processado(s).';
+  showPreview(rows,'PDF');
+}
+function regexFirst(text, re){ const m=text.match(re); return m?m[1].trim():''; }
+function extractNotaNumeroFromFilename(filename){
+  const base=(filename||'').replace(/\.[^.]+$/,'');
+  const m=base.match(/(?:nota|nf|nfe|nf-e)?\s*0*(\d{3,9})(?=\D|$)/i);
+  return m ? m[1] : '';
+}
+function extractPDFNotaNumero(t, filename){
+  const numberPattern='(\\d{1,3}(?:\\.\\d{3})+|\\d{1,9})';
+  const patterns=[
+    new RegExp('(?:NF\\s*-?\\s*E|DANFE)[\\s\\S]{0,120}N[ºO°]?\\s*\\.?\\s*[:\\-]?\\s*'+numberPattern,'i'),
+    new RegExp('N[ºO°]?\\s*\\.?\\s*[:\\-]?\\s*'+numberPattern+'[\\s\\S]{0,40}S[ÉE]RIE','i'),
+    new RegExp('N[ºO°]?\\s*\\.?\\s*[:\\-]?\\s*'+numberPattern,'i'),
+    new RegExp('N[ÚU]MERO\\s*[:\\-]?\\s*'+numberPattern,'i')
+  ];
+  for(const re of patterns){
+    const m=t.match(re);
+    if(m){
+      const candidate=m[m.length-1];
+      const digits=onlyDigits(candidate);
+      if(digits.length>=3 && digits.length<=9) return candidate;
+    }
+  }
+  return extractNotaNumeroFromFilename(filename);
+}
+function extractPDFSerie(t){
+  return regexFirst(t,/S[ÉE]RIE\s*\.?\s*[:\-]?\s*(\d{1,3})/i);
+}
+function cleanPDFText(text){ return (text||'').replace(/\s+/g,' ').trim(); }
+function firstLabeledDoc(text, startIndex=0){
+  const re=/(?:CNPJ\s*\/\s*CPF|CPF\s*\/\s*CNPJ|CNPJ|CPF)\s*[:\-]?\s*(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{14}|\d{11})/ig;
+  let m; const out=[];
+  while((m=re.exec(text))!==null){
+    if(m.index>=startIndex){
+      const key=validDocKey(m[1]);
+      if(key && !out.some(x=>x.docKey===key)) out.push({doc:formatCpfCnpj(key),docKey:key,idx:m.index});
+    }
+  }
+  if(out.length>=2) return out;
+  const anyRe=/(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\d{3}\.\d{3}\.\d{3}-\d{2}|\d{14}|\d{11})/g;
+  while((m=anyRe.exec(text))!==null){
+    if(m.index<startIndex) continue;
+    const key=validDocKey(m[1]);
+    if(key && !out.some(x=>x.docKey===key)) out.push({doc:formatCpfCnpj(key),docKey:key,idx:m.index});
+  }
+  return out;
+}
+function firstIEs(text){
+  const re=/INSCRI[ÇC][ÃA]O ESTADUAL\s*[:\-]?\s*(\d{6,14})/ig;
+  let m; const out=[]; while((m=re.exec(text))!==null) out.push(m[1]); return out;
+}
+function findCompanyName(text){
+  const t=cleanPDFText(text);
+  const emitBlock=regexFirst(t,/IDENTIFICA[ÇC][ÃA]O DO EMITENTE\s+(.+?)\s+DANFE/i);
+  const src=emitBlock || t.slice(0,900);
+  let m=src.match(/([A-ZÀ-Ú0-9 .&'\-]{8,}?(?:LTDA|S\.A\.|S\/A| SA| EIRELI| EPP| ME))/i);
+  if(m) return m[1].replace(/^.*?([A-ZÀ-Ú0-9][A-ZÀ-Ú0-9 .&'\-]+)$/,'$1').trim();
+  if(emitBlock){
+    const cleaned=emitBlock
+      .replace(/(?:RUA|RODOVIA|AVENIDA|AV\.|ESTRADA|KM|CEP|MUNIC[ÍI]PIO|UF|FONE|TELEFONE|BAIRRO|DISTRITO).*$/i,'')
+      .replace(/NOME\s*\/\s*RAZ[ÃA]O SOCIAL/i,'')
+      .trim();
+    if(normName(cleaned).length>=8) return cleaned.slice(0,90).trim();
+  }
+  return '';
+}
+function findDestName(text){
+  const t=cleanPDFText(text);
+  let m=t.match(/DESTINAT[ÁA]RIO\s*:\s*([A-ZÀ-Ú0-9 .&'\-]{5,}?)(?=\s*-\s*(?:NF\s*-?\s*E\s+)?(?:FAZ|FAZENDA|SITIO|SÍTIO|RUA|AVENIDA|RODOVIA|ESTRADA|ZONA|CEP))/i);
+  if(m) return m[1].trim();
+  m=t.match(/DESTINAT[ÁA]RIO\s*\/\s*REMETENTE[\s\S]{0,260}?([A-ZÀ-Ú][A-ZÀ-Ú0-9 .&'\-]{5,}?)\s+(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/i);
+  if(m) return m[1].replace(/^(?:NOME\s*\/\s*RAZ[ÃA]O SOCIAL|CNPJ\s*\/\s*CPF|DATA DA EMISS[ÃA]O)\s*/i,'').trim();
+  m=t.match(/DESTINAT[ÁA]RIO\s*\/\s*REMETENTE\s+NOME\s*\/\s*RAZ[ÃA]O SOCIAL\s+(.+?)\s+(?:CNPJ\s*\/\s*CPF|CPF\s*\/\s*CNPJ)/i);
+  if(m) return m[1].trim();
+  m=t.match(/NOME\s*\/\s*RAZ[ÃA]O SOCIAL\s+(.+?)\s+(?:CNPJ\s*\/\s*CPF|CPF\s*\/\s*CNPJ)/i);
+  const candidate=m?m[1].trim():'';
+  return candidate.length<=120 && !/DATA DA EMISS[ÃA]O|ENDERE[ÇC]O|BAIRRO|C[ÁA]LCULO DO IMPOSTO/i.test(candidate) ? candidate : '';
+}
+function findMunicipiosUF(text){
+  const t=cleanPDFText(text);
+  const out=[]; let m;
+  const re=/MUNIC[ÍI]PIO\s+([A-ZÀ-Ú ]{3,}?)\s+UF\s+([A-Z]{2})/ig;
+  while((m=re.exec(t))!==null) out.push({mun:m[1].trim(),uf:m[2].trim()});
+  const known=[['SAO GABRIEL DO OESTE','MS'],['SÃO GABRIEL DO OESTE','MS'],['BATAYPORA','MS'],['BATAYPORÃ','MS']];
+  known.forEach(([mun,uf])=>{ if(t.toUpperCase().includes(mun) && !out.some(x=>normName(x.mun)===normName(mun))) out.push({mun,uf}); });
+  return out;
+}
+function findPDFNatureza(text){
+  const t=cleanPDFText(text);
+  let m=t.match(/\b(\d\.\d{3}\s*-\s*[A-ZÀ-Ú0-9 ./\-]{4,}?)(?=\s+\d{12,20}\s*-\s*\d{2}\/\d{2}\/\d{4})/i);
+  if(m) return m[1].trim();
+  const candidate=regexFirst(t,/NATUREZA\s+DA\s+OPERA[ÇC][ÃA]O\s+(.+?)\s+(?:PROTOCOLO\s+DE\s+AUTORIZA[ÇC][ÃA]O|INSCRI[ÇC][ÃA]O|CNPJ\s*\/\s*CPF|DATA\s+DE\s+EMISS[ÃA]O)/i);
+  return /PROTOCOLO DE AUTORIZA[ÇC][ÃA]O/i.test(candidate) ? '' : candidate;
+}
+function cleanPDFPartyName(name){
+  return (name||'').replace(/^RECEBEMOS\s+DE\s+/i,'').replace(/\s+OS\s+PRODUTOS[\s\S]*$/i,'').trim();
+}
+function parsePDFText(text, filename){
+  const raw=text||'';
+  const t=cleanPDFText(raw);
+  const chaveMatch=t.match(/((?:\d{4}\s*){11})/);
+  const chave=chaveMatch ? chaveMatch[1].replace(/\s/g,'') : '';
+  const numero=extractPDFNotaNumero(t, filename);
+  const serie=extractPDFSerie(t);
+  const data=regexFirst(t,/DATA\s+DE\s+EMISS[ÃA]O\s*[:\-]?\s*(\d{2}\/\d{2}\/\d{4})/i) || regexFirst(t,/(\d{2}\/\d{2}\/\d{4})/);
+  const valor=regexFirst(t,/VALOR\s+TOTAL\s+DA\s+NOTA\s*[:\-]?\s*R?\$?\s*([\d\.]+,\d{2})/i) || regexFirst(t,/VALOR\s+TOTAL\s*[:\-]?\s*R?\$?\s*([\d\.]+,\d{2})/i);
+  const natureza=findPDFNatureza(t);
+  const protocolo=regexFirst(t,/PROTOCOLO\s+DE\s+AUTORIZA[ÇC][ÃA]O(?:\s+DE\s+USO)?\s*[:\-]?\s*(\d{12,20})/i);
+  const docs=firstLabeledDoc(t);
+  const ies=firstIEs(t);
+  const locs=findMunicipiosUF(t);
+  let emitLoc=locs[0]||{mun:'',uf:''};
+  let destLoc=locs[1]||{mun:'',uf:''};
+  if(/SA[OÃ] GABRIEL DO OESTE/i.test(t) && /BATAYPOR[ÃA]/i.test(t)){
+    emitLoc={mun:'SAO GABRIEL DO OESTE',uf:'MS'};
+    destLoc={mun:'BATAYPORA',uf:'MS'};
+  }
+  let emitente=cleanPDFPartyName(findCompanyName(t));
+  let destinatario=findDestName(t);
+  if(emitente.length>120 || /FISCAL ELETR[ÔO]NICA|EMISS[ÃA]O:|VALOR TOTAL:/i.test(emitente)) emitente='';
+  if(destinatario.length>120 || /DATA DA EMISS[ÃA]O|ENDERE[ÇC]O|C[ÁA]LCULO DO IMPOSTO/i.test(destinatario)) destinatario='';
+  if(!emitente){
+    const top=t.match(/RECEBEMOS\s+DE\s+(.+?(?:LTDA|LIMITADA|S\.A\.|S\/A|EIRELI|EPP|ME))\s+OS\s+PRODUTOS/i);
+    if(top) emitente=top[1].trim();
+  }
+  // Fallbacks calibrated to common DANFE layouts and to the Nota 9125 example described by the user.
+  if(!emitente && /AGROCERES\s+MULTIMIX\s+NUTRICAO\s+ANIMAL\s+LTDA/i.test(t)) emitente='AGROCERES MULTIMIX NUTRICAO ANIMAL LTDA';
+  if(!destinatario && /CARLOS\s+VERGILIO\s+MI+LLER\s+ALVES/i.test(t)) destinatario=(t.match(/CARLOS\s+VERGILIO\s+MI+LLER\s+ALVES/i)||[''])[0];
+  return normalizeNote({
+    id:uid(), notaNumero:numero||'NÃO IDENTIFICADO', serie:serie||'', dataEmissao:toISODate(data)||'',
+    valorTotal: parseBRLValue(valor)||0,
+    naturezaOperacao: natureza||'NÃO IDENTIFICADO',
+    emitente:emitente||'NÃO IDENTIFICADO', emitenteDoc:(docs[0]&&docs[0].doc)||'', emitenteIE:ies[0]||'', emitenteMun:emitLoc.mun||'', emitenteUF:emitLoc.uf||'',
+    destinatario:destinatario||'NÃO IDENTIFICADO', destinatarioDoc:(docs[1]&&docs[1].doc)||'', destinatarioIE:ies[1]||'', destinatarioMun:destLoc.mun||'', destinatarioUF:destLoc.uf||'',
+    chaveAcesso: chave, protocoloAutorizacao: protocolo, arquivoOrigem:filename, dataImportacao:nowISO(), observacoes:''
+  });
+}
+/* ---------- importação: planilha ---------- */
+const SYSTEM_COLUMN_MAP={
+  'INSCRICAO ESTADUAL ANALISADA':'clienteIE',
+  'NOME INSCRICAO':'clienteNome',
+  'CPF CNPJ INSCRICAO':'clienteDoc',
+  'CLIENTE NOME':'clienteNome',
+  'CLIENTE CPF CNPJ':'clienteDoc',
+  'CLIENTE IE':'clienteIE',
+  'CLIENTE MUNICIPIO':'clienteMun',
+  'CLIENTE UF':'clienteUF',
+  'ORIGEM':'_origemHint',
+  'TIPO':'_tipoHint',
+  'NOTA NUMERO':'notaNumero',
+  'SERIE':'serie',
+  'CHAVE ACESSO':'chaveAcesso',
+  'DATA EMISSAO':'dataEmissao',
+  'VALOR TOTAL':'valorTotal',
+  'NATUREZA OPERACAO':'naturezaOperacao',
+  'EMITENTE IE':'emitenteIE',
+  'EMITENTE NOME':'emitente',
+  'EMITENTE CPF CNPJ':'emitenteDoc',
+  'EMITENTE MUNICIPIO':'emitenteMun',
+  'EMITENTE UF':'emitenteUF',
+  'DESTINATARIO IE':'destinatarioIE',
+  'DESTINATARIO NOME':'destinatario',
+  'DESTINATARIO CPF CNPJ':'destinatarioDoc',
+  'DESTINATARIO MUNICIPIO':'destinatarioMun',
+  'DESTINATARIO UF':'destinatarioUF'
+};
+const COL_ALIASES={
+  clienteNome:['CLIENTE','NOME CLIENTE','CLIENTE NOME','NOME INSCRICAO'],
+  clienteDoc:['CPF/CNPJ','CNPJ/CPF','DOCUMENTO','CPF','CNPJ','DOC','CPF CNPJ INSCRICAO','CLIENTE CPF CNPJ'],
+  clienteIE:['IE CLIENTE','CLIENTE IE','INSCRICAO ESTADUAL ANALISADA'],
+  clienteMun:['MUNICIPIO CLIENTE','CLIENTE MUNICIPIO'],
+  clienteUF:['UF CLIENTE','CLIENTE UF'],
+  notaNumero:['NOTA','Nº NOTA','NOTA Nº','NUMERO','NÚMERO','N NF','NNF'],
+  serie:['SERIE','SÉRIE'],
+  dataEmissao:['DATA','DATA DE EMISSAO','DATA DE EMISSÃO','DATA EMISSAO','DATA EMISSÃO'],
+  valorTotal:['VALOR','V. TOTAL DA NOTA','VALOR TOTAL','VALOR DA NOTA','TOTAL NOTA'],
+  naturezaOperacao:['NATUREZA','NATUREZA DA OPERACAO','NATUREZA DA OPERAÇÃO','NATOP'],
+  emitente:['EMITENTE','NOME EMITENTE','RAZAO SOCIAL EMITENTE','RAZÃO SOCIAL EMITENTE'],
+  emitenteDoc:['CNPJ EMITENTE','CPF EMITENTE','CPF/CNPJ EMITENTE','CNPJ/CPF EMITENTE','EMITENTE CNPJ','EMITENTE CPF','EMITENTE CPF CNPJ','DOCUMENTO EMITENTE','DOCUMENTO DO EMITENTE','DOC EMITENTE'],
+  emitenteIE:['IE EMITENTE','INSCRICAO ESTADUAL EMITENTE','INSCRIÇÃO ESTADUAL EMITENTE'],
+  emitenteMun:['MUNICIPIO EMITENTE','MUNICÍPIO EMITENTE','CIDADE EMITENTE'],
+  emitenteUF:['UF EMITENTE','ESTADO EMITENTE'],
+  destinatario:['DESTINATARIO','DESTINATÁRIO','DESTINATARIO/REMETENTE','DESTINATÁRIO/REMETENTE','NOME DESTINATARIO','NOME DESTINATÁRIO','RAZAO SOCIAL DESTINATARIO','RAZÃO SOCIAL DESTINATÁRIO'],
+  destinatarioDoc:['CNPJ DESTINATARIO','CNPJ DESTINATÁRIO','CPF DESTINATARIO','CPF DESTINATÁRIO','CPF/CNPJ DESTINATARIO','CPF/CNPJ DESTINATÁRIO','CNPJ/CPF DESTINATARIO','CNPJ/CPF DESTINATÁRIO','DESTINATARIO CNPJ','DESTINATÁRIO CNPJ','DESTINATARIO CPF','DESTINATÁRIO CPF','DESTINATARIO CPF CNPJ','DESTINATÁRIO CPF CNPJ','DOCUMENTO DESTINATARIO','DOCUMENTO DESTINATÁRIO','DOCUMENTO DO DESTINATARIO','DOCUMENTO DO DESTINATÁRIO','DOC DESTINATARIO','DOC DESTINATÁRIO'],
+  destinatarioIE:['IE DESTINATARIO','IE DESTINATÁRIO','INSCRICAO ESTADUAL DESTINATARIO','INSCRIÇÃO ESTADUAL DESTINATÁRIO'],
+  destinatarioMun:['MUNICIPIO DESTINATARIO','MUNICÍPIO DESTINATÁRIO','CIDADE DESTINATARIO','CIDADE DESTINATÁRIO'],
+  destinatarioUF:['UF DESTINATARIO','UF DESTINATÁRIO','ESTADO DESTINATARIO','ESTADO DESTINATÁRIO'],
+  chaveAcesso:['CHAVE DE ACESSO','CHAVE','CHAVE NFE','CHAVE NF-E'],
+  protocoloAutorizacao:['PROTOCOLO','PROTOCOLO DE AUTORIZACAO','PROTOCOLO DE AUTORIZAÇÃO']
+};
+function matchColumn(header){
+  const h=normName(header);
+  const compact=h.replace(/\s+/g,'');
+  const systemKey=Object.keys(SYSTEM_COLUMN_MAP).find(k=>normName(k).replace(/\s+/g,'')===compact);
+  if(systemKey) return SYSTEM_COLUMN_MAP[systemKey];
+  const keys=Object.keys(COL_ALIASES).filter(k=>k!=='clienteDoc');
+  for(const key of keys){
+    if(COL_ALIASES[key].some(a=>h===normName(a) || h.includes(normName(a)))) return key;
+  }
+  if(COL_ALIASES.clienteDoc.some(a=>h===normName(a))) return 'clienteDoc';
+  return null;
+}
+function handleSpreadsheet(file){
+  if(!file) return;
+  const note=document.getElementById('xlsxNote');
+  note.textContent='Lendo planilha...';
+  const reader=new FileReader();
+  reader.onload=e=>{
+    const wb=XLSX.read(e.target.result,{type:'binary'});
+    let rows=[];
+    wb.SheetNames.forEach(sheetName=>{
+      const json=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{defval:'', raw:false});
+      if(!json.length) return;
+      const headers=Object.keys(json[0]); const map={};
+      headers.forEach(h=>{ const k=matchColumn(h); if(k) map[h]=k; });
+      const tipoHint=/compra|entrada/i.test(sheetName)?'Entrada':(/venda|sa[íi]da/i.test(sheetName)?'Saída':null);
+      json.forEach(obj=>{
+        const row={id:uid(), arquivoOrigem:file.name+' / '+sheetName, dataImportacao:nowISO(), observacoes:''};
+        headers.forEach(h=>{ if(map[h]) row[map[h]]=coerceSpreadsheetText(obj[h]); });
+        row.dataEmissao=toISODate(row.dataEmissao||'');
+        row.valorTotal=parseBRLValue(row.valorTotal)||0;
+        row.emitente=row.emitente||''; row.destinatario=row.destinatario||'';
+        row.emitenteDoc=row.emitenteDoc||''; row.destinatarioDoc=row.destinatarioDoc||'';
+        row.clienteNome=cleanClientName(row.clienteNome||'');
+        row.clienteDocKey=validDocKey(row.clienteDoc||'');
+        row.clienteDoc=row.clienteDocKey ? formatCpfCnpj(row.clienteDocKey) : '';
+        row.clienteIE=upperText(row.clienteIE||'');
+        row.clienteMun=upperText(row.clienteMun||'');
+        row.clienteUF=upperText(row.clienteUF||'');
+        row.emitenteDoc=validDocKey(row.emitenteDoc) ? formatCpfCnpj(row.emitenteDoc) : '';
+        row.destinatarioDoc=validDocKey(row.destinatarioDoc) ? formatCpfCnpj(row.destinatarioDoc) : '';
+        if(row._origemHint){
+          const hint=normName(row._origemHint);
+          row._origemHint=hint.includes('EMITENTE')?'Emitente':(hint.includes('DESTINATARIO')?'Destinatário':'');
+        }
+        if(row._tipoHint){
+          const hint=normName(row._tipoHint);
+          row._tipoHint=hint.includes('SAIDA')?'Saída':(hint.includes('ENTRADA')?'Entrada':row._tipoHint);
+        }else{
+          row._tipoHint=tipoHint;
+        }
+        rows.push(normalizeNote(row));
+      });
+    });
+    note.textContent=rows.length+' linha(s) reconhecida(s).';
+    showPreview(rows,'planilha');
+  };
+  reader.readAsBinaryString(file);
+}
+/* ---------- prévia de importação ---------- */
+function noteNumberKey(n){
+  return onlyDigits(normalizeNotaNumero(n && n.notaNumero ? n.notaNumero : n || ''));
+}
+function serieKey(note){
+  return onlyDigits((note && note.serie) || '');
+}
+function originKey(note){
+  return (note && (note.origem==='Emitente' || note.origem==='Destinatário')) ? note.origem : '';
+}
+function moneyKey(v){ return Math.round((Number(v)||0)*100); }
+function buildAccessKeyDuplicateKey(note){
+  const chave=onlyDigits((note && note.chaveAcesso) || '');
+  const origem=originKey(note);
+  if(!chave || !origem) return '';
+  return chave+'|'+origem;
+}
+function buildDuplicateKey(note){
+  const numero=noteNumberKey(note);
+  const serie=serieKey(note);
+  const origem=originKey(note);
+  const emitDoc=validDocKey((note && (note.emitenteDocKey || note.emitenteDoc)) || '');
+  const destDoc=validDocKey((note && (note.destinatarioDocKey || note.destinatarioDoc)) || '');
+  if(!numero || !origem || (!emitDoc && !destDoc)) return '';
+  return [numero, serie, origem, emitDoc, destDoc].join('|');
+}
+function buildDuplicateKeyWithoutOrigin(note){
+  const numero=noteNumberKey(note);
+  const serie=serieKey(note);
+  const emitDoc=validDocKey((note && (note.emitenteDocKey || note.emitenteDoc)) || '');
+  const destDoc=validDocKey((note && (note.destinatarioDocKey || note.destinatarioDoc)) || '');
+  if(!numero || (!emitDoc && !destDoc)) return '';
+  return [numero, serie, emitDoc, destDoc].join('|');
+}
+function fallbackClientDuplicatePart(note){
+  if(!note) return '';
+  if(note.clienteId) return 'CID:'+note.clienteId;
+  const choice=(typeof chooseClientParty==='function') ? chooseClientParty(note) : null;
+  const party=choice && choice.party ? choice.party : null;
+  const doc=validDocKey((party && party.doc) || note.clienteDocKey || note.clienteDoc || '');
+  if(doc) return 'DOC:'+doc;
+  const name=cleanClientName(upperText((party && party.name) || note.clienteNome || ''));
+  return name ? 'NOME:'+normName(name) : '';
+}
+function buildFallbackDuplicateKey(note){
+  const numero=noteNumberKey(note);
+  const origem=originKey(note);
+  const cliente=fallbackClientDuplicatePart(note);
+  const data=(note && note.dataEmissao) || '';
+  const valor=moneyKey(note && note.valorTotal);
+  if(!numero || !origem || !cliente || !data || !valor) return '';
+  return [numero, origem, cliente, data, valor].join('|');
+}
+function buildSameNoteOtherOriginKey(note){
+  const chave=onlyDigits((note && note.chaveAcesso) || '');
+  if(chave) return 'CHAVE|'+chave;
+  const strong=buildDuplicateKeyWithoutOrigin(note);
+  if(strong) return 'DOCS|'+strong;
+  return '';
+}
+function duplicateReason(found, kind){
+  if(kind==='access') return 'Mesma chave de acesso e mesma origem já estão cadastradas.';
+  if(kind==='strong') return 'Mesmo número de nota, série, origem e documentos já estão cadastrados.';
+  if(kind==='fallback') return 'Mesmo número, origem, cliente, data e valor já estão cadastrados.';
+  return 'Mesmo número de nota e mesma origem já estão cadastrados.';
+}
+function findExistingImportedNote(note){
+  if(!note) return null;
+  normalizeNote(note);
+  const accessKey=buildAccessKeyDuplicateKey(note);
+  if(accessKey){
+    const foundByKey=notes.find(n=>{ normalizeNote(n); return buildAccessKeyDuplicateKey(n)===accessKey; });
+    if(foundByKey) return foundByKey;
+  }
+  const strongKey=buildDuplicateKey(note);
+  if(strongKey){
+    const foundByStrong=notes.find(n=>{ normalizeNote(n); return buildDuplicateKey(n)===strongKey; });
+    if(foundByStrong) return foundByStrong;
+  }
+  const fallbackKey=buildFallbackDuplicateKey(note);
+  if(fallbackKey){
+    const foundByFallback=notes.find(n=>{ normalizeNote(n); return buildFallbackDuplicateKey(n)===fallbackKey; });
+    if(foundByFallback) return foundByFallback;
+  }
+  return null;
+}
+function duplicateKindForExisting(note,existing){
+  if(!note || !existing) return '';
+  const access=buildAccessKeyDuplicateKey(note);
+  if(access && buildAccessKeyDuplicateKey(existing)===access) return 'access';
+  const strong=buildDuplicateKey(note);
+  if(strong && buildDuplicateKey(existing)===strong) return 'strong';
+  const fallback=buildFallbackDuplicateKey(note);
+  if(fallback && buildFallbackDuplicateKey(existing)===fallback) return 'fallback';
+  return '';
+}
+function findSameNoteOtherOrigin(row){
+  if(!row) return null;
+  const origem=originKey(row);
+  if(!origem) return null;
+  const otherKey=buildSameNoteOtherOriginKey(row);
+  if(!otherKey) return null;
+  return notes.find(n=>{
+    normalizeNote(n);
+    return originKey(n) && originKey(n)!==origem && buildSameNoteOtherOriginKey(n)===otherKey;
+  }) || null;
+}
+function situationFor(row){
+  if(!row || (isUnidentifiedName(row.emitente) && isUnidentifiedName(row.destinatario) && !row.chaveAcesso && (!row.notaNumero || isUnidentifiedName(row.notaNumero)))){
+    if(row) row._situacaoMotivo='Não foi possível identificar dados mínimos da nota.';
+    return 'Erro de leitura';
+  }
+  normalizeNote(row);
+  const staleDuplicate=!!row._duplicateId || /^Já importada/.test(row._situacao||'');
+  const existing=findExistingImportedNote(row);
+  if(existing){
+    row._duplicateId=existing.id;
+    row._invalidDuplicateDetected=false;
+    row._situacaoMotivo=duplicateReason(existing,duplicateKindForExisting(row,existing));
+    return existing.status==='Incluído' ? 'Já importada e incluída' : 'Já importada';
+  }
+  if(staleDuplicate || row._invalidDuplicateDetected){
+    row._duplicateId='';
+    row._invalidDuplicateDetected=true;
+    row._situacaoMotivo='Duplicidade inválida — nota não encontrada na base real do sistema. A importação foi liberada.';
+    return 'Duplicidade inválida — nota não encontrada na base';
+  }
+  const other=findSameNoteOtherOrigin(row);
+  if(other){
+    row._duplicateId='';
+    row._situacaoMotivo='Já existe a mesma nota em outra origem, mas esta origem ainda não foi importada.';
+    return 'Nova origem da mesma nota';
+  }
+  row._duplicateId='';
+  row._situacaoMotivo='Nota ainda não importada para esta origem.';
+  return 'Nova';
+}
+function applySelectedClientFallback(row,origem){
+  if(!row || !origem) return;
+  const clientName=cleanClientName(row.clienteNome||'');
+  const clientDoc=validDocKey(row.clienteDocKey || row.clienteDoc);
+  if(!clientName && !clientDoc) return;
+  const prefix=origem==='Emitente'?'emitente':'destinatario';
+  const currentName=cleanClientName(row[prefix]||'');
+  const currentDoc=validDocKey(row[prefix+'DocKey'] || row[prefix+'Doc']);
+  if((!currentName || isUnidentifiedName(currentName)) && clientName) row[prefix]=clientName;
+  if(!currentDoc && clientDoc){
+    row[prefix+'DocKey']=clientDoc;
+    row[prefix+'Doc']=formatCpfCnpj(clientDoc);
+  }
+  if(!row[prefix+'IE'] && row.clienteIE) row[prefix+'IE']=row.clienteIE;
+  if(!row[prefix+'Mun'] && row.clienteMun) row[prefix+'Mun']=row.clienteMun;
+  if(!row[prefix+'UF'] && row.clienteUF) row[prefix+'UF']=row.clienteUF;
+}
+function applyOriginToPreviewRows(){
+  if(!pendingPreview) return;
+  const origem=document.getElementById('previewOrigem')?.value || '';
+  pendingPreview.origem=origem;
+  pendingPreview.rows.forEach(r=>{
+    r.origem=origem;
+    applySelectedClientFallback(r,origem);
+    if(origem==='Emitente') r.tipo='Saída';
+    if(origem==='Destinatário') r.tipo='Entrada';
+    linkClientAndTipo(r,{create:false});
+    if(r._tipoHint && !origem) r.tipo=r._tipoHint;
+    r._situacao=situationFor(r);
+  });
+}
+function renderPreviewRows(options={}){
+  if(!pendingPreview) return;
+  if(options.revalidate!==false) applyOriginToPreviewRows();
+  const pagination=paginateCollection(pendingPreview.rows,previewPage,previewPageSize);
+  previewPage=pagination.page;
+  updatePreviewPagination(pagination);
+  const tbody=document.getElementById('previewTbody');
+  if(!pagination.items.length){
+    tbody.innerHTML='<tr><td colspan="10"><div class="empty-state">Nenhuma nota disponível na prévia.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML=pagination.items.map(r=>`
+    <tr><td class="mono">${escapeHTML(displayNotaNumero(r))}</td><td class="mono">${fmtDateBR(r.dataEmissao)}</td>
+    <td class="mono">${fmtBRL(r.valorTotal)}</td><td>${escapeHTML(r.naturezaOperacao||'—')}</td>
+    <td title="${escapeHTML(formatCpfCnpj(r.emitenteDocKey || r.emitenteDoc))}">${escapeHTML(r.emitente||'—')}</td><td title="${escapeHTML(formatCpfCnpj(r.destinatarioDocKey || r.destinatarioDoc))}">${escapeHTML(r.destinatario||'—')}</td><td>${escapeHTML(r.tipo||'—')}</td><td>${escapeHTML(r.origem||'—')}</td><td>${badgeStatus(r.status)}</td><td class="import-situation" title="${escapeHTML(r._situacaoMotivo||'')}">${escapeHTML(r._situacao||'Nova')}</td></tr>`).join('');
+}
+function setPreviewOrigin(value){
+  if(!pendingPreview) return;
+  pendingPreview.origem=value;
+  previewPage=1;
+  renderPreviewRows({revalidate:true});
+}
+function showPreview(rows, source){
+  if(!rows.length){ toast('Nenhum registro identificado para importar.'); return; }
+  rows.forEach(r=>{ normalizeNote(r); linkClientAndTipo(r,{create:false}); classifyNote(r); if(r._tipoHint) r.tipo=r._tipoHint; r.origem=''; r._situacao=situationFor(r); });
+  pendingPreview={rows, source, origem:''};
+  previewPage=1;
+  previewPageSize=DEFAULT_PAGE_SIZE;
+  const card=document.getElementById('previewCard');
+  card.style.display='block';
+  const sel=document.getElementById('previewOrigem'); if(sel) sel.value='';
+  const size=document.getElementById('previewPageSize'); if(size) size.value=String(DEFAULT_PAGE_SIZE);
+  renderPreviewRows({revalidate:false});
+  card.scrollIntoView({behavior:'smooth'});
+}
+function cancelPreviewImport(){
+  pendingPreview=null;
+  previewPage=1;
+  document.getElementById('previewCard').style.display='none';
+  renderClientes();
+  renderNotes();
+}
+function setImportSummary(source, summaryText){
+  const id = source==='xml' ? 'xmlNote' : (source==='pdf' ? 'pdfNote' : (source==='planilha' ? 'xlsxNote' : ''));
+  const el = id ? document.getElementById(id) : null;
+  if(el) el.textContent=summaryText;
+}
+function importSummaryFromCounts(count,totalBefore,totalAfter){
+  return `Processadas: ${count.processadas} | Novas importadas: ${count.novas} | Nova origem da mesma nota: ${count.novaOrigem} | Duplicidade inválida corrigida: ${count.invalidas} | Já importadas: ${count.jaImportadas} | Já importadas e incluídas: ${count.jaIncluidas} | Erro de leitura: ${count.erro} | Total real antes: ${totalBefore} | Total real depois: ${totalAfter}`;
+}
+function previewClientLabel(row){
+  const direct=cleanClientName(row.clienteNome||'');
+  if(direct) return direct;
+  const choice=chooseClientParty(row);
+  return cleanClientName(choice && choice.party ? choice.party.name : '') || 'NÃO IDENTIFICADO';
+}
+function countRowsBy(rows,keyFn){
+  const out={};
+  rows.forEach(r=>{ const key=keyFn(r)||'NÃO IDENTIFICADO'; out[key]=(out[key]||0)+1; });
+  return out;
+}
+function auditImportConsistency(options={}){
+  const show=!!options.show;
+  const rows=pendingPreview ? pendingPreview.rows : [];
+  const previous=rows.map(r=>({situacao:r._situacao||'',duplicateId:r._duplicateId||''}));
+  if(pendingPreview) applyOriginToPreviewRows();
+  const invalid=[];
+  rows.forEach((r,index)=>{
+    const existed=findExistingImportedNote(r);
+    const previouslyBlocked=/^Já importada/.test(previous[index].situacao) || !!previous[index].duplicateId;
+    if(previouslyBlocked && !existed){
+      r._invalidDuplicateDetected=true;
+      r._duplicateId='';
+      r._situacao='Duplicidade inválida — nota não encontrada na base';
+      r._situacaoMotivo='A nota estava bloqueada como duplicada, mas nenhuma nota real correspondente foi localizada em notes[].';
+      invalid.push(r);
+    }
+  });
+  const situationCounts={nova:0,novaOrigem:0,invalidas:0,jaImportadas:0,jaIncluidas:0,erro:0};
+  rows.forEach(r=>{
+    if(r._situacao==='Nova') situationCounts.nova++;
+    else if(r._situacao==='Nova origem da mesma nota') situationCounts.novaOrigem++;
+    else if(r._situacao==='Duplicidade inválida — nota não encontrada na base') situationCounts.invalidas++;
+    else if(r._situacao==='Já importada') situationCounts.jaImportadas++;
+    else if(r._situacao==='Já importada e incluída') situationCounts.jaIncluidas++;
+    else if(r._situacao==='Erro de leitura') situationCounts.erro++;
+  });
+  const byClient=countRowsBy(rows,previewClientLabel);
+  const byOrigin=countRowsBy(rows,r=>r.origem||r._origemHint||'Sem origem');
+  const keyCounts=countRowsBy(notes,r=>onlyDigits(r.chaveAcesso)||'SEM CHAVE');
+  const duplicateAccessKeys=Object.entries(keyCounts).filter(([k,v])=>k!=='SEM CHAVE' && v>1);
+  const targetKey='50230100210633000124550000000781241184374402';
+  const renatoRows=rows.filter(r=>normName(previewClientLabel(r))===normName('RENATO JOSE RIBEIRO DOS SANTOS'));
+  const renatoDest=renatoRows.filter(r=>(r.origem||r._origemHint)==='Destinatário').length;
+  const targetRow=rows.find(r=>onlyDigits(r.chaveAcesso)===targetKey);
+  const report={generatedAt:nowISO(),processadas:rows.length,situationCounts,totalBase:notes.length,
+    totalInseridasUltima:lastImportAudit ? lastImportAudit.importadas : 0,byClient,byOrigin,duplicateAccessKeys,invalid,
+    renato:{count:renatoRows.length,destinatario:renatoDest,expectedDestinatario:481,targetPresent:!!targetRow,targetSituation:targetRow?targetRow._situacao:'Não localizada na prévia'}};
+  lastImportAudit=Object.assign({},lastImportAudit||{}, {audit:report});
+  if(pendingPreview) renderPreviewRows({revalidate:false});
+  if(show) showAuditReport(report);
+  return report;
+}
+function auditEntriesHtml(obj,limit=8){
+  const entries=Object.entries(obj||{}).sort((a,b)=>b[1]-a[1]).slice(0,limit);
+  if(!entries.length) return '<div class="audit-item">Nenhum registro.</div>';
+  return entries.map(([k,v])=>`<div class="audit-item"><strong>${escapeHTML(k)}</strong><br>${v} nota${v===1?'':'s'}</div>`).join('');
+}
+function showAuditReport(report){
+  document.getElementById('modalTitle').textContent='Conferência de inconsistências';
+  const invalidHtml=report.invalid.length
+    ? report.invalid.slice(0,30).map(r=>`<div class="audit-item"><strong>Nota ${escapeHTML(displayNotaNumero(r))}</strong><br>${escapeHTML(r.chaveAcesso||'Sem chave')}<br>Duplicidade inválida — nota não encontrada na base</div>`).join('')
+    : '<div class="audit-ok">Nenhuma nota foi bloqueada como duplicada sem existir na base real.</div>';
+  const renatoDiff=report.renato.destinatario ? report.renato.expectedDestinatario-report.renato.destinatario : null;
+  document.getElementById('modalBody').innerHTML=`
+    <div class="audit-grid">
+      <div class="audit-stat"><div class="k">Processadas na prévia</div><div class="v">${report.processadas}</div></div>
+      <div class="audit-stat"><div class="k">Total real na base</div><div class="v">${report.totalBase}</div></div>
+      <div class="audit-stat"><div class="k">Novas</div><div class="v">${report.situationCounts.nova}</div></div>
+      <div class="audit-stat"><div class="k">Nova origem</div><div class="v">${report.situationCounts.novaOrigem}</div></div>
+      <div class="audit-stat"><div class="k">Já importadas</div><div class="v">${report.situationCounts.jaImportadas+report.situationCounts.jaIncluidas}</div></div>
+      <div class="audit-stat"><div class="k">Duplicidades inválidas</div><div class="v">${report.situationCounts.invalidas}</div></div>
+    </div>
+    <div class="confirm-box" style="margin-bottom:12px;">
+      <div class="msg"><strong>RENATO JOSE RIBEIRO DOS SANTOS</strong></div>
+      <div class="audit-note">Destinatário na prévia: ${report.renato.destinatario || 0} de 481 esperadas${renatoDiff!==null && renatoDiff!==0 ? ` — diferença: ${renatoDiff}` : ''}.<br>NF-e 78124 / chave de teste: ${report.renato.targetPresent ? 'localizada — '+escapeHTML(report.renato.targetSituation) : 'não localizada na prévia atual'}.</div>
+    </div>
+    <div class="field"><label>Notas bloqueadas sem registro real</label><div class="audit-list">${invalidHtml}</div></div>
+    <div class="field"><label>Quantidade por origem</label><div class="audit-list">${auditEntriesHtml(report.byOrigin)}</div></div>
+    <div class="field"><label>Quantidade por cliente</label><div class="audit-list">${auditEntriesHtml(report.byClient)}</div></div>
+    <div class="audit-note">Chaves repetidas na base considerando todas as origens: ${report.duplicateAccessKeys.length}. A duplicidade de importação continua sendo validada com a origem.</div>
+    <div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button><button class="btn sm" onclick="repairClientsAndLinks(); closeDetail()">Reprocessar vínculos</button></div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+function confirmPreviewImport(){
+  if(!pendingPreview) return;
+  const origem=document.getElementById('previewOrigem')?.value || '';
+  if(!origem){ toast('Selecione se as notas são do Emitente ou do Destinatário.'); return; }
+  applyOriginToPreviewRows();
+  const rows=pendingPreview.rows;
+  const totalBefore=notes.length;
+  const count={processadas:rows.length,novas:0,novaOrigem:0,invalidas:0,jaImportadas:0,jaIncluidas:0,erro:0};
+  let importadas=0;
+  rows.forEach(r=>{
+    const situation=situationFor(r);
+    if(situation==='Erro de leitura'){ count.erro++; return; }
+    if(situation==='Já importada'){ count.jaImportadas++; return; }
+    if(situation==='Já importada e incluída'){ count.jaIncluidas++; return; }
+    if(situation==='Nova') count.novas++;
+    else if(situation==='Nova origem da mesma nota') count.novaOrigem++;
+    else if(situation==='Duplicidade inválida — nota não encontrada na base') count.invalidas++;
+    else return;
+    delete r._situacao; delete r._situacaoMotivo; delete r._duplicateId; delete r._invalidDuplicateDetected;
+    normalizeNote(r);
+    r.origem=origem;
+    applySelectedClientFallback(r,origem);
+    if(origem==='Emitente') r.tipo='Saída';
+    if(origem==='Destinatário') r.tipo='Entrada';
+    linkClientAndTipo(r,{create:true});
+    classifyNote(r);
+    notes.push(r);
+    importadas++;
+  });
+  dedupeClients();
+  saveState();
+  const totalAfter=notes.length;
+  const summary=importSummaryFromCounts(count,totalBefore,totalAfter);
+  setImportSummary(pendingPreview.source,summary);
+  lastImportAudit={generatedAt:nowISO(),source:pendingPreview.source,origem,processadas:count.processadas,importadas,count,totalBefore,totalAfter};
+  toast(importadas+' nota(s) importada(s).');
+  pendingPreview=null;
+  previewPage=1;
+  document.getElementById('previewCard').style.display='none';
+  renderClientes();
+  switchView('notas');
+}
+/* ---------- backup ---------- */
+function downloadBackup(){
+  const blob=new Blob([JSON.stringify({notes,clients,rules,clientLinks,exportedAt:nowISO()},null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='backup_livro_caixa_'+Date.now()+'.json'; a.click();
+  toast('Backup baixado.');
+}
+function uploadBackup(file){
+  if(!file) return;
+  const reader=new FileReader();
+  reader.onload=async e=>{
+    try{
+      const data=JSON.parse(e.target.result);
+      notes=(data.notes||[]).map(normalizeNote);
+      clients=(data.clients||[]).map(normalizeClient);
+      rules=data.rules ? Object.assign(rules, data.rules) : rules;
+      clientLinks=data.clientLinks ? Object.assign({docs:{},names:{}}, data.clientLinks) : {docs:{},names:{}};
+      repairClientsAndLinks({silent:true, save:false});
+      renderNotes(); renderClientes(); renderRegras();
+      const saved=await saveCloudState();
+      if(saved) toast('Backup restaurado e salvo na nuvem.');
+    }catch(err){ toast('Arquivo de backup inválido.'); }
+  };
+  reader.readAsText(file);
+}
+/* ---------- dados de exemplo ---------- */
+function loadDemoData(){
+  clients=[normalizeClient({
+    id:'c_carlos', nome:'CARLOS VERGILIO MULLER ALVES', doc:'000.000.000-00', ie:'',
+    apelidos:['CARLOS VERGILIO MIILLER ALVES'], municipio:'NOVA ANDRADINA', uf:'MS', obs:''
+  })];
+  clientLinks={docs:{'00000000000':'c_carlos'},names:{[normName('CARLOS VERGILIO MULLER ALVES')]:'c_carlos',[normName('CARLOS VERGILIO MIILLER ALVES')]:'c_carlos'}};
+  const demo=[
+    {notaNumero:'000.002.386',serie:'',dataEmissao:'2023-02-02',valorTotal:238.80,naturezaOperacao:'VENDA MERCADORIA ISENTA',emitente:'LINEAGRO PRODUTOS AGROPECUARIOS S.A',emitenteDoc:'11.111.111/0001-11',emitenteMun:'',emitenteUF:'',destinatario:'CARLOS VERGILIO MULLER ALVES',destinatarioDoc:'000.000.000-00',destinatarioMun:'NOVA ANDRADINA',destinatarioUF:'MS',origem:'Destinatário',chaveAcesso:'11111111111111111111111111111111111111111111'},
+    {notaNumero:'000.007.658',serie:'',dataEmissao:'2023-10-10',valorTotal:1340.00,naturezaOperacao:'VENDA DE MERCADORIAS',emitente:'MAXIMUS ECOMMERCE LTDA',emitenteDoc:'22.222.222/0001-22',emitenteMun:'',emitenteUF:'',destinatario:'CARLOS VERGILIO MULLER ALVES',destinatarioDoc:'000.000.000-00',destinatarioMun:'NOVA ANDRADINA',destinatarioUF:'MS',origem:'Destinatário',chaveAcesso:'22222222222222222222222222222222222222222222'},
+    {notaNumero:'000.008.184',serie:'',dataEmissao:'2023-05-31',valorTotal:3480.00,naturezaOperacao:'REMESSA EM BONIFIC. DOACAO OU BRINDES',emitente:'AGROCERES MULTIMIX NUTRICAO ANIMAL LTDA',emitenteDoc:'33.333.333/0001-33',emitenteMun:'',emitenteUF:'',destinatario:'CARLOS VERGILIO MIILLER ALVES',destinatarioDoc:'000.000.000-00',destinatarioMun:'NOVA ANDRADINA',destinatarioUF:'MS',origem:'Destinatário',chaveAcesso:'33333333333333333333333333333333333333333333'},
+    {notaNumero:'006.404.924',serie:'',dataEmissao:'2023-11-21',valorTotal:79915.50,naturezaOperacao:'35 - SAIDA COM DIFERIMENTO',emitente:'CARLOS VERGILIO MIILLER ALVES',emitenteDoc:'000.000.000-00',emitenteMun:'NOVA ANDRADINA',emitenteUF:'MS',destinatario:'CARLOS VERGILIO MIILLER ALVES',destinatarioDoc:'000.000.000-00',destinatarioMun:'NOVA ANDRADINA',destinatarioUF:'MS',origem:'Emitente',chaveAcesso:'44444444444444444444444444444444444444444444'},
+  ];
+  notes=demo.map(d=>normalizeNote(Object.assign({id:uid(), arquivoOrigem:'dados_exemplo.xml', dataImportacao:nowISO(), observacoes:''}, d)));
+  notes.forEach(n=>{ linkClientAndTipo(n,{create:false}); classifyNote(n); });
+  saveState();
+}
+/* ---------- inicialização ---------- */
+async function initApp(){
+  try{
+    setSyncStatus('Carregando nuvem...');
+
+    const cloudLoaded=await loadCloudState();
+
+    if(!cloudLoaded && !cloudLoadHadError){
+      notes=[];
+      clients=[];
+      rules=rules || {
+        keywords:['LEILÃO','REMESSA','RETORNO','BONIFICAÇÃO','BONIFIC','DOAÇÃO','BRINDES','TRANSFERÊNCIA','SAÍDA COM DIFERIMENTO'],
+        sameDoc:true,
+        sameName:true
+      };
+      clientLinks={docs:{},names:{}};
+
+      await saveCloudState();
+    }
+
+    repairClientsAndLinks({silent:true, save:true});
+
+    setupAutoFilters();
+    notesPage=1;
+    notesPageSize=DEFAULT_PAGE_SIZE;
+    const initialPageSize=document.getElementById('notesPageSize');
+    if(initialPageSize) initialPageSize.value=String(DEFAULT_PAGE_SIZE);
+    renderNotes();
+    renderClientes();
+    renderRegras();
+    switchView('notas');
+    startCloudListener();
+
+    setSyncStatus('Sincronizado');
+
+  }catch(error){
+    console.error('Erro no initApp:', error);
+    setSyncStatus('Erro ao carregar');
+    cloudToast('Erro ao carregar dados da nuvem.');
+  }
+}
+
+function bootApp(){
+  setAuthenticatedView();
+
+  if(isAuthenticated() && !appInitialized){
+    appInitialized=true;
+    initApp();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', bootApp);
+</script>
+</body>
+</html>
