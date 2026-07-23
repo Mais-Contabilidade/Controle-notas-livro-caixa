@@ -508,7 +508,7 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
   .danfe-products-wrap{overflow-x:auto;}
 }
 </style>
-<!-- Atualização: importação em rascunho isolado, blocos revisionados em livroCaixa/basePrincipal/notasChunks e confirmação direta do servidor. -->
+<!-- Atualização: persistência incremental para alterações individuais; revisões completas restritas a operações em massa. -->
 </head>
 <body>
 
@@ -894,6 +894,7 @@ const ACCESS_PASSWORD = "MLC@1530";
 let appInitialized = false;
 let cloudLoadHadError = false;
 let cloudListenerStarted = false;
+let cloudListenerUnsubscribe = null;
 
 function isAuthenticated(){
   return sessionStorage.getItem('lcx_authenticated') === 'true';
@@ -930,11 +931,15 @@ async function loginApp(){
 }
 
 function logoutApp(){
+  stopCloudListener();
+  clearTimeout(incrementalDebounceTimer);
+  incrementalDebounceTimer=null;
   sessionStorage.removeItem('lcx_authenticated');
   const pass=document.getElementById('loginPassword');
   const err=document.getElementById('loginError');
   if(pass) pass.value='';
   if(err) err.textContent='';
+  appInitialized=false;
   setAuthenticatedView();
 }
 
@@ -1003,11 +1008,31 @@ const FIREBASE_WRITE_TIMEOUT_MS=30000;
 const FIRESTORE_OPERATION_TIMEOUT=30000;
 const IMPORT_WATCHDOG_TIMEOUT_MS=45000;
 const LOCAL_RECOVERY_TIMEOUT_MS=5000;
-const FIREBASE_MAX_RETRIES=4;
+const FIREBASE_MAX_RETRIES=3;
 const FIREBASE_WRITE_CONCURRENCY=2;
 const BULK_IMPORT_JOB_MAX_AGE_MS=24*60*60*1000;
 const BULK_IMPORT_IDB_NAME='LivroCaixaBulkImportV2';
 const BULK_IMPORT_IDB_STORE='jobs';
+
+
+/* Persistência incremental — uma coleção estável de alterações, com um único listener. */
+const FIRESTORE_DEBUG=false;
+const LIVE_CHANGES_COLLECTION='liveChanges';
+const CLIENT_INSTANCE_SESSION_KEY='lcx_client_instance_id';
+const FIRESTORE_QUOTA_SESSION_KEY='lcx_firestore_quota_blocked';
+const clientInstanceId=sessionStorage.getItem(CLIENT_INSTANCE_SESSION_KEY)||`web_${Date.now()}_${Math.random().toString(36).slice(2,10)}`;
+sessionStorage.setItem(CLIENT_INSTANCE_SESSION_KEY,clientInstanceId);
+let firestoreQuotaBlocked=sessionStorage.getItem(FIRESTORE_QUOTA_SESSION_KEY)==='true';
+let incrementalDebounceTimer=null;
+let incrementalDrainChain=Promise.resolve();
+const incrementalPendingWrites=new Map();
+const recentLocalMutationIds=new Set();
+const localEntityMutationVersion=new Map();
+const statusRollbackBase=new Map();
+let fullRevisionInProgress=false;
+let applyingIncrementalSnapshot=false;
+let hasUnsyncedChanges=false;
+let lastAppliedBaseMarkerMs=0;
 
 const RENATO_DOC='07461660870';
 const RENATO_NAME='RENATO JOSE RIBEIRO DOS SANTOS';
@@ -1392,7 +1417,7 @@ function migrateRenatoNotes(options={}){
   dedupeClients();
   const after=JSON.stringify({notes,clients,clientLinks});
   const changed=before!==after;
-  if(changed && options.save!==false) saveState();
+  if(changed && options.save!==false) saveState({type:'bulk-revision',source:'RENATO_MIGRATION'});
   if(options.render!==false){
     fillClientSelect();
     renderNotes();
@@ -1528,7 +1553,7 @@ async function applyApplicationState(cloudState,options={}){
     clients=(Array.isArray(data.clients)?data.clients:[]).map(client=>normalizeClient(client));
     rules=data.rules?Object.assign({},rules,data.rules):rules;
     clientLinks=normalizeClientLinksShape(data.clientLinks);
-    currentStateRevision=String(data.stateRevision||options.stateRevision||'');
+    currentStateRevision=String(data.stateRevision||options.stateRevision||activeCloudRevision(data)||'inline_legacy');
     currentStateUpdatedAtMs=cloudTimestampMillis(data.updatedAt)||Number(data.updatedAtMs)||Date.now();
     if(data.notesStorageMode==='revision-chunks'){
       cloudNotesStorageMode='revision-chunks';cloudNotesActiveVersion=String(data.activeChunkRevision||'');cloudNotesChunkCount=Number(data.notesChunkCount)||0;
@@ -1557,13 +1582,15 @@ async function reloadConfirmedApplicationState(expectedVersionId='',expectedRevi
   return {...applied,cloudData:data};
 }
 async function reconcileQueuedCloudSnapshot(snapshot){
-  if(!snapshot||!snapshot.exists||!snapshot.exists())return;
+  if(!snapshot)return;
   try{
+    if(typeof snapshot.docChanges==='function'){await applyLiveChangesSnapshot(snapshot);return;}
+    if(!snapshot.exists||!snapshot.exists())return;
     const data=snapshot.data()||{};const queuedRevision=String(data.stateRevision||'');const queuedVersion=activeCloudRevision(data);const queuedUpdated=cloudTimestampMillis(data.updatedAt)||Number(data.updatedAtMs)||0;
     if((queuedRevision&&queuedRevision===currentStateRevision)||(queuedVersion&&queuedVersion===cloudNotesActiveVersion&&queuedUpdated<=currentStateUpdatedAtMs))return;
     if(queuedUpdated&&queuedUpdated<currentStateUpdatedAtMs)return;
     await applyApplicationState(data,{render:true,resetNotesPage:false,syncStatus:'Sincronizado'});
-  }catch(error){console.error('Não foi possível reconciliar o snapshot enfileirado.',error);}
+  }catch(error){console.error('Não foi possível reconciliar a atualização enfileirada.',error);}
 }
 async function reloadLastConfirmedState(){
   try{
@@ -1727,6 +1754,196 @@ function importJobRef(jobId){
 function importJobsCollection(){
   return window.firebaseFns.collection(window.firebaseDb,'livroCaixaImportJobs');
 }
+
+function liveChangesCollection(){
+  return window.firebaseFns.collection(window.firebaseDb,'livroCaixa','basePrincipal',LIVE_CHANGES_COLLECTION);
+}
+function safeFirestoreDocId(value){
+  return encodeURIComponent(String(value||'sem_id')).replace(/%/g,'_');
+}
+function liveChangeRef(kind,id=''){
+  const key=kind==='base'?'__base__':kind==='rules'?'__rules__':`${kind}__${safeFirestoreDocId(id)}`;
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixa','basePrincipal',LIVE_CHANGES_COLLECTION,key);
+}
+function currentBaseRevision(){
+  return String(currentStateRevision||cloudNotesActiveVersion||'inline_legacy');
+}
+function makeMutationId(kind,id=''){
+  return `${clientInstanceId}_${kind}_${safeFirestoreDocId(id)}_${Date.now()}_${Math.random().toString(36).slice(2,7)}`;
+}
+function nextLocalEntityMutationVersion(kind,id){
+  const key=`${kind}:${id}`;const value=(localEntityMutationVersion.get(key)||0)+1;localEntityMutationVersion.set(key,value);return {key,value};
+}
+function isLatestLocalEntityMutation(token){
+  return !!token && localEntityMutationVersion.get(token.key)===token.value;
+}
+function firestoreDebugLog(operation,details={}){
+  if(!FIRESTORE_DEBUG)return;
+  console.groupCollapsed(`[FIRESTORE ${String(operation||'OP').toUpperCase()}] ${details.type||''}`);
+  console.log('Caminho:',details.path||'—');
+  console.log('Leituras estimadas:',Number(details.reads)||0);
+  console.log('Gravações estimadas:',Number(details.writes)||0);
+  console.log('Exclusões estimadas:',Number(details.deletes)||0);
+  console.log('Motivo:',details.reason||'—');
+  console.log('Origem:',details.source||'—');
+  console.log('Horário:',new Date().toISOString());
+  if(details.durationMs!==undefined)console.log('Duração:',`${details.durationMs} ms`);
+  console.groupEnd();
+}
+function quotaMessage(){
+  return 'LIMITE DIÁRIO DO FIRESTORE ATINGIDO. A SINCRONIZAÇÃO FOI PAUSADA PARA EVITAR NOVAS OPERAÇÕES.';
+}
+function blockFirestoreForQuota(error=null){
+  firestoreQuotaBlocked=true;hasUnsyncedChanges=true;
+  sessionStorage.setItem(FIRESTORE_QUOTA_SESSION_KEY,'true');
+  clearTimeout(incrementalDebounceTimer);incrementalDebounceTimer=null;
+  setSyncStatus('Cota atingida · alterações pendentes');
+  cloudToast(`${quotaMessage()} Use “Baixar backup” na aba Regras antes de fechar a página.`);
+  if(error)console.error(quotaMessage(),error);
+}
+function ensureFirestoreWriteAllowed(){
+  if(!firestoreQuotaBlocked)return;
+  const error=Object.assign(new Error(quotaMessage()),{code:'resource-exhausted'});
+  throw error;
+}
+function normalizedChangePayload(change,mutationId){
+  const base={
+    entity:change.entity,entityId:String(change.entityId||''),op:change.op||'upsert',
+    baseRevision:currentBaseRevision(),updatedBy:clientInstanceId,mutationId,
+    updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),source:change.source||change.type||'incremental'
+  };
+  if(change.entity==='note'&&change.op!=='delete')base.data=cleanForCloud(change.data);
+  if(change.entity==='client'&&change.op!=='delete')base.data=cleanForCloud(change.data);
+  if(change.entity==='rules')base.data=cleanForCloud(change.data);
+  return base;
+}
+function liveChangeForSave(change){
+  const mutationId=makeMutationId(change.entity,change.entityId);
+  const ref=liveChangeRef(change.entity,change.entityId);
+  return {ref,payload:normalizedChangePayload(change,mutationId),mutationId,key:`${change.entity}:${change.entityId||'singleton'}`};
+}
+async function writeIncrementalChange(change){
+  ensureFirestoreWriteAllowed();
+  const started=Date.now();const prepared=liveChangeForSave(change);
+  recentLocalMutationIds.add(prepared.mutationId);hasUnsyncedChanges=true;
+  try{
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(prepared.ref,prepared.payload),FIRESTORE_OPERATION_TIMEOUT,`Gravação incremental de ${change.entity}`),{
+      label:`Gravação incremental de ${change.entity}`,maxAttempts:3
+    });
+    hasUnsyncedChanges=false;
+    firestoreDebugLog('WRITE',{type:change.type,path:`livroCaixa/basePrincipal/${LIVE_CHANGES_COLLECTION}/${prepared.key}`,writes:1,reason:change.reason,source:change.source,durationMs:Date.now()-started});
+    return {ok:true,mutationId:prepared.mutationId};
+  }catch(error){
+    recentLocalMutationIds.delete(prepared.mutationId);
+    if(normalizedFirebaseCode(error)==='resource-exhausted')blockFirestoreForQuota(error);
+    throw error;
+  }
+}
+function enqueueIncrementalChange(change){
+  return new Promise((resolve,reject)=>{
+    const key=`${change.entity}:${change.entityId||'singleton'}`;
+    const current=incrementalPendingWrites.get(key);
+    if(current){current.change=change;current.waiters.push({resolve,reject});}
+    else incrementalPendingWrites.set(key,{change,waiters:[{resolve,reject}]});
+    clearTimeout(incrementalDebounceTimer);
+    incrementalDebounceTimer=setTimeout(flushIncrementalQueue,140);
+  });
+}
+function flushIncrementalQueue(){
+  clearTimeout(incrementalDebounceTimer);incrementalDebounceTimer=null;
+  incrementalDrainChain=incrementalDrainChain.then(async()=>{
+    while(incrementalPendingWrites.size){
+      const tasks=Array.from(incrementalPendingWrites.entries());incrementalPendingWrites.clear();
+      for(const [,task] of tasks){
+        try{const result=await writeIncrementalChange(task.change);task.waiters.forEach(w=>w.resolve(result));}
+        catch(error){task.waiters.forEach(w=>w.reject(error));}
+      }
+    }
+  }).catch(error=>console.error('Falha inesperada na fila incremental.',error));
+  return incrementalDrainChain;
+}
+async function persistIndividualBatch(changes,options={}){
+  ensureFirestoreWriteAllowed();
+  const valid=(Array.isArray(changes)?changes:[]).filter(Boolean);
+  if(!valid.length)return {ok:true,writes:0};
+  await flushIncrementalQueue();
+  const started=Date.now();const prepared=valid.map(liveChangeForSave);
+  prepared.forEach(item=>recentLocalMutationIds.add(item.mutationId));hasUnsyncedChanges=true;
+  try{
+    for(let start=0;start<prepared.length;start+=450){
+      const group=prepared.slice(start,start+450);const batch=window.firebaseFns.writeBatch(window.firebaseDb);
+      group.forEach(item=>batch.set(item.ref,item.payload));
+      await retryFirebaseOperation(()=>withTimeout(batch.commit(),FIRESTORE_OPERATION_TIMEOUT,'Gravação incremental em lote'),{label:'Gravação incremental em lote',maxAttempts:3});
+    }
+    hasUnsyncedChanges=false;
+    firestoreDebugLog('BATCH',{type:options.type||'individual-batch',path:`livroCaixa/basePrincipal/${LIVE_CHANGES_COLLECTION}`,writes:prepared.length,reason:options.reason,source:options.source,durationMs:Date.now()-started});
+    return {ok:true,writes:prepared.length};
+  }catch(error){
+    prepared.forEach(item=>recentLocalMutationIds.delete(item.mutationId));
+    if(normalizedFirebaseCode(error)==='resource-exhausted')blockFirestoreForQuota(error);
+    throw error;
+  }
+}
+async function publishBaseRefreshMarker(stateRevision,reason='bulk-revision'){
+  ensureFirestoreWriteAllowed();
+  const mutationId=makeMutationId('base',stateRevision);recentLocalMutationIds.add(mutationId);
+  const payload={entity:'base',op:'refresh',baseRevision:String(stateRevision||currentBaseRevision()),updatedBy:clientInstanceId,mutationId,updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),source:reason};
+  await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(liveChangeRef('base'),payload),FIRESTORE_OPERATION_TIMEOUT,'Publicação do aviso de nova revisão'),{label:'Publicação do aviso de nova revisão',maxAttempts:3});
+  return payload;
+}
+function applyNoteLiveChange(change){
+  const id=String(change.entityId||change.data?.id||'');if(!id)return false;
+  const index=notes.findIndex(note=>String(note.id)===id);
+  if(change.op==='delete'){if(index>=0){notes.splice(index,1);return true;}return false;}
+  const incoming=normalizeNote(change.data||{});incoming.id=incoming.id||id;
+  if(index>=0)notes[index]=incoming;else notes.push(incoming);return true;
+}
+function applyClientLiveChange(change){
+  const id=String(change.entityId||change.data?.id||'');if(!id)return false;
+  const index=clients.findIndex(client=>String(client.id)===id);
+  if(change.op==='delete'){if(index>=0){clients.splice(index,1);return true;}return false;}
+  const incoming=normalizeClient(change.data||{});incoming.id=incoming.id||id;
+  if(index>=0)clients[index]=incoming;else clients.push(incoming);return true;
+}
+async function applyLiveChangesSnapshot(snapshot){
+  if(!snapshot||applyingCloudState||applyingIncrementalSnapshot)return;
+  applyingIncrementalSnapshot=true;let changed=false;let needsBaseReload=null;
+  try{
+    const changes=typeof snapshot.docChanges==='function'?snapshot.docChanges():[];
+    for(const item of changes){
+      if(item.type==='removed')continue;
+      const data=item.doc.data()||{};
+      if(item.doc.metadata?.hasPendingWrites===true)continue;
+      if(data.mutationId&&recentLocalMutationIds.has(data.mutationId)){recentLocalMutationIds.delete(data.mutationId);continue;}
+      if(data.entity==='base'){
+        const markerMs=Number(data.updatedAtMs)||cloudTimestampMillis(data.updatedAt)||0;
+        if(data.baseRevision&&data.baseRevision!==currentBaseRevision()&&markerMs>=lastAppliedBaseMarkerMs){lastAppliedBaseMarkerMs=markerMs;needsBaseReload=data;}
+        continue;
+      }
+      if(String(data.baseRevision||'')!==currentBaseRevision())continue;
+      if(data.entity==='note')changed=applyNoteLiveChange(data)||changed;
+      else if(data.entity==='client')changed=applyClientLiveChange(data)||changed;
+      else if(data.entity==='rules'&&data.data){rules=Object.assign({},rules,data.data);changed=true;}
+    }
+    if(needsBaseReload){
+      setSyncStatus('Nova revisão detectada...');
+      await reloadConfirmedApplicationState('',String(needsBaseReload.baseRevision||''),{render:true,resetNotesPage:false,syncStatus:'Sincronizado'});
+      changed=false;
+    }
+    if(changed){
+      dedupeClients();validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
+      synchronizeAllViewsAfterStateChange({resetNotesPage:false,syncStatus:'Sincronizado'});
+    }
+  }catch(error){
+    console.error('Erro ao aplicar alteração incremental da nuvem.',error);setSyncStatus('Erro ao sincronizar alteração');
+  }finally{applyingIncrementalSnapshot=false;}
+}
+function stopCloudListener(){
+  if(typeof cloudListenerUnsubscribe==='function'){
+    try{cloudListenerUnsubscribe();}catch(error){console.warn('Falha ao encerrar listener.',error);}
+  }
+  cloudListenerUnsubscribe=null;cloudListenerStarted=false;
+}
 function cleanForCloud(value){
   return JSON.parse(JSON.stringify(value ?? null));
 }
@@ -1801,24 +2018,24 @@ function withTimeout(promise,milliseconds=FIREBASE_WRITE_TIMEOUT_MS,label='Opera
 }
 function isRetryableFirebaseError(error){
   const code=normalizedFirebaseCode(error);
+  if(['resource-exhausted','quota-exceeded','permission-denied','unauthenticated','invalid-argument','failed-precondition'].includes(code))return false;
   return ['unavailable','deadline-exceeded','aborted','internal','network-request-failed','local-timeout'].includes(code);
 }
 async function retryFirebaseOperation(operation,options={}){
-  const maxAttempts=Math.max(1,Number(options.maxAttempts)||FIREBASE_MAX_RETRIES);
-  const label=options.label||'Operação Firebase';
-  let lastError=null;
+  if(options.readOnly!==true)ensureFirestoreWriteAllowed();
+  const maxAttempts=Math.min(3,Math.max(1,Number(options.maxAttempts)||FIREBASE_MAX_RETRIES));
+  const label=options.label||'Operação Firebase';let lastError=null;
   for(let attempt=1;attempt<=maxAttempts;attempt++){
     try{
-      if(options.onAttempt) options.onAttempt(attempt,maxAttempts);
+      if(options.onAttempt)options.onAttempt(attempt,maxAttempts);
       return await operation(attempt);
     }catch(error){
-      lastError=error;
-      error.bulkAttempt=attempt;
-      error.bulkMaxAttempts=maxAttempts;
-      error.bulkLabel=label;
-      if(!isRetryableFirebaseError(error) || attempt>=maxAttempts) throw error;
-      const delay=Math.min(8000,1000*Math.pow(2,attempt-1));
-      if(options.onRetry) options.onRetry(error,attempt+1,maxAttempts,delay);
+      lastError=error;error.bulkAttempt=attempt;error.bulkMaxAttempts=maxAttempts;error.bulkLabel=label;
+      const code=normalizedFirebaseCode(error);
+      if(code==='resource-exhausted'||code==='quota-exceeded')blockFirestoreForQuota(error);
+      if(!isRetryableFirebaseError(error)||attempt>=maxAttempts)throw error;
+      const delay=Math.min(5000,600*Math.pow(2,attempt-1));
+      if(options.onRetry)options.onRetry(error,attempt+1,maxAttempts,delay);
       await new Promise(resolve=>setTimeout(resolve,delay));
     }
   }
@@ -1905,7 +2122,7 @@ async function updateImportJob(jobId,patch,options={}){
 async function getBaseCloudSnapshot(label='Leitura da base principal'){
   const path='livroCaixa/basePrincipal';
   try{
-    return await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(cloudRef()),FIRESTORE_OPERATION_TIMEOUT,label),{label});
+    return await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(cloudRef()),FIRESTORE_OPERATION_TIMEOUT,label),{label,readOnly:true});
   }catch(error){throw attachFirestoreContext(error,{stage:label,path});}
 }
 
@@ -1947,20 +2164,20 @@ async function testFirestoreImportAccess(options={}){
   const progress=patch=>{if(options.onProgress)options.onProgress(patch);};
   try{
     progress({stage:'Testando leitura da base',path:'livroCaixa/basePrincipal'});
-    await getBaseCloudSnapshot('Teste de leitura da base principal');
+    const baseSnapshot=await getBaseCloudSnapshot('Teste de leitura da base principal');
     progress({stage:'Testando gravação no Firestore',path});
     await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(ref,payload),FIRESTORE_OPERATION_TIMEOUT,'Gravação do documento de teste'),{label:'Gravação do documento de teste'});
     created=true;
     await waitForFirestoreWrites('Confirmação da gravação de teste');
     progress({stage:'Confirmando leitura direta do servidor',path});
-    const verify=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(ref),FIRESTORE_OPERATION_TIMEOUT,'Leitura do documento de teste pelo servidor'),{label:'Leitura do documento de teste pelo servidor'});
+    const verify=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(ref),FIRESTORE_OPERATION_TIMEOUT,'Leitura do documento de teste pelo servidor'),{label:'Leitura do documento de teste pelo servidor',readOnly:true});
     if(!verify.exists() || verify.data()?.token!==token || verify.data()?.value!=='OK')throw Object.assign(new Error('O documento de teste não foi confirmado pelo servidor.'),{code:'data-loss'});
     if(verify.metadata && verify.metadata.fromCache===true)throw Object.assign(new Error('O teste retornou dados do cache, não do servidor.'),{code:'data-loss'});
     progress({stage:'Excluindo documento de teste',path});
     await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.deleteDoc(ref),FIRESTORE_OPERATION_TIMEOUT,'Exclusão do documento de teste'),{label:'Exclusão do documento de teste'});
     created=false;
     await waitForFirestoreWrites('Confirmação da exclusão do teste');
-    return {ok:true,path,token,baseReadable:true,chunkWriteReadable:true};
+    return {ok:true,path,token,baseReadable:true,chunkWriteReadable:true,baseData:baseSnapshot.exists()?baseSnapshot.data()||{}:{}};
   }catch(error){
     throw attachFirestoreContext(error,{stage:error.firestoreStage||'Teste de acesso ao Firestore',path:error.firestorePath||path});
   }finally{
@@ -1992,7 +2209,7 @@ async function readAndVerifyRevisionChunk(revision,expected,options={}){
   const path=`livroCaixa/basePrincipal/notasChunks/${revisionChunkDocId(revision,expected.index)}`;
   try{
     const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(revisionChunkRef(revision,expected.index)),FIRESTORE_OPERATION_TIMEOUT,`Conferência do bloco ${expected.index+1}`),{
-      label:`Conferência do bloco ${expected.index+1}`,onAttempt:options.onAttempt,onRetry:options.onRetry
+      label:`Conferência do bloco ${expected.index+1}`,readOnly:true,onAttempt:options.onAttempt,onRetry:options.onRetry
     });
     if(!snap.exists())throw Object.assign(new Error(`Bloco ${expected.index+1} não encontrado no servidor.`),{code:'not-found'});
     if(snap.metadata && snap.metadata.fromCache===true)throw Object.assign(new Error(`Bloco ${expected.index+1} retornou do cache.`),{code:'data-loss'});
@@ -2025,7 +2242,7 @@ async function loadRevisionChunksFromManifest(data,options={}){
   await runWithConcurrency(expectedChunks,2,async expected=>{
     const path=`livroCaixa/basePrincipal/notasChunks/${revisionChunkDocId(revision,expected.index)}`;
     try{
-      const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(revisionChunkRef(revision,expected.index)),FIRESTORE_OPERATION_TIMEOUT,`Leitura do bloco ${expected.index+1}`),{label:`Leitura do bloco ${expected.index+1}`});
+      const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(revisionChunkRef(revision,expected.index)),FIRESTORE_OPERATION_TIMEOUT,`Leitura do bloco ${expected.index+1}`),{label:`Leitura do bloco ${expected.index+1}`,readOnly:true});
       if(!snap.exists())throw Object.assign(new Error(`Bloco ${expected.index+1} da revisão ativa não encontrado.`),{code:'not-found'});
       if(snap.metadata && snap.metadata.fromCache===true)throw Object.assign(new Error(`Bloco ${expected.index+1} retornou do cache.`),{code:'data-loss'});
       const chunk=snap.data()||{};const chunkNotes=Array.isArray(chunk.notes)?chunk.notes:[];const checksum=await sha256Hex(chunkNotes);
@@ -2043,8 +2260,8 @@ async function loadRevisionChunksFromManifest(data,options={}){
 async function saveImportDraftToFirestore(importDraft,options={}){
   const setProgress=patch=>{if(options.onProgress)options.onProgress(patch);};
   let prepared=null;let activeRevisionBefore='';let confirmedNotes=0;
-  setProgress({stage:'Testando acesso ao Firestore',blockText:'Leitura e gravação reais',confirmed:0,totalNotes:importDraft?.notes?.length||0,attemptText:'—',percent:2,message:'A base anterior continuará ativa durante todo o teste.'});
-  await testFirestoreImportAccess({onProgress:patch=>setProgress({...patch,percent:3})});
+  ensureFirestoreWriteAllowed();
+  setProgress({stage:'Preparando sincronização',blockText:'Lendo revisão ativa',confirmed:0,totalNotes:importDraft?.notes?.length||0,attemptText:'—',percent:2,message:'A base anterior continuará ativa até a confirmação final.'});
   const baseBefore=await getBaseCloudSnapshot('Leitura da revisão ativa anterior');
   const baseBeforeData=baseBefore.exists()?baseBefore.data()||{}:{};
   activeRevisionBefore=activeCloudRevision(baseBeforeData);
@@ -2056,12 +2273,12 @@ async function saveImportDraftToFirestore(importDraft,options={}){
       const localSaved=await withTimeout(putBulkImportLocal(localPayload),LOCAL_RECOVERY_TIMEOUT_MS,'Criação do ponto de recuperação');
       if(!localSaved)console.warn('Ponto de recuperação local indisponível. A sincronização continuará.');
     }catch(error){console.warn('Ponto de recuperação local indisponível. A sincronização continuará.',error);}
-    let confirmedChunks=0;
+    let confirmedChunks=0;const confirmedChunkNotes=new Array(prepared.chunkCount);
     await runWithConcurrency(prepared.chunks,FIREBASE_WRITE_CONCURRENCY,async chunk=>{
       const confirmedBefore=confirmedNotes;
       setProgress({stage:`Salvando bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,totalNotes:prepared.notesCount,percent:15+Math.round((confirmedChunks/Math.max(1,prepared.chunkCount))*48),message:`Gravando ${chunk.count} nota(s) no caminho compatível de notasChunks.`});
       const result=await saveRevisionChunk(prepared.revision,chunk,{totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,onAttempt:(attempt,maxAttempts)=>setProgress({stage:`Salvando bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,totalNotes:prepared.notesCount,attempt,maxAttempts,message:`Tentativa ${attempt} de ${maxAttempts}.`}),onRetry:(error,next,max)=>setProgress({stage:`Salvando bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,totalNotes:prepared.notesCount,attempt:next,maxAttempts:max,message:error.message})});
-      confirmedChunks++;confirmedNotes+=chunk.count;
+      confirmedChunkNotes[chunk.index]=result.notes;confirmedChunks++;confirmedNotes+=chunk.count;
       setProgress({stage:`Conferindo bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedNotes,totalNotes:prepared.notesCount,percent:20+Math.round((confirmedChunks/Math.max(1,prepared.chunkCount))*55),message:`Bloco ${chunk.index+1} confirmado por leitura direta do servidor.`});
       return result;
     });
@@ -2071,7 +2288,7 @@ async function saveImportDraftToFirestore(importDraft,options={}){
       notes:[],clients:prepared.clients,clientsCount:prepared.clients.length,clientLinks:prepared.clientLinks,rules:prepared.rules,stateRevision:prepared.stateRevision,
       notesStorageMode:'revision-chunks',activeChunkRevision:prepared.revision,activeNotesVersion:'',notesChunkCount:prepared.chunkCount,notesCount:prepared.notesCount,notesChecksum:prepared.notesChecksum,
       clientsChecksum:prepared.clientsChecksum,clientLinksChecksum:prepared.clientLinksChecksum,rulesChecksum:prepared.rulesChecksum,
-      updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:'html-web-revision-chunks'
+      updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:clientInstanceId
     };
     try{
       await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(cloudRef(),manifest,{merge:true}),FIRESTORE_OPERATION_TIMEOUT,'Publicação do manifesto'),{label:'Publicação do manifesto'});
@@ -2088,14 +2305,14 @@ async function saveImportDraftToFirestore(importDraft,options={}){
     if(String(confirmedManifest.notesChecksum||'')!==prepared.notesChecksum)throw Object.assign(new Error('O checksum do manifesto não confere.'),{code:'data-loss'});
     if(await sha256Hex(confirmedManifest.clients||[])!==prepared.clientsChecksum)throw Object.assign(new Error('A lista de clientes não foi confirmada pelo servidor.'),{code:'data-loss'});
     if(await sha256Hex(confirmedManifest.clientLinks||{docs:{},names:{}})!==prepared.clientLinksChecksum)throw Object.assign(new Error('Os vínculos de clientes não foram confirmados pelo servidor.'),{code:'data-loss'});
-    setProgress({stage:'Recarregando a base',blockText:prepared.revision,confirmed:0,totalNotes:prepared.notesCount,percent:91,message:'Recarregando todos os blocos da revisão ativa.'});
-    const loaded=await loadRevisionChunksFromManifest(confirmedManifest,{onProgress:setProgress});
-    if(loaded.notes.length!==prepared.notesCount || loaded.notesChecksum!==prepared.notesChecksum)throw Object.assign(new Error('A leitura final da revisão não confere com a base preparada.'),{code:'data-loss'});
+    const confirmedNotesFromChunks=confirmedChunkNotes.flat();
+    if(confirmedNotesFromChunks.length!==prepared.notesCount || await sha256Hex(confirmedNotesFromChunks)!==prepared.notesChecksum)throw Object.assign(new Error('A conferência dos blocos não corresponde à base preparada.'),{code:'data-loss'});
+    try{await publishBaseRefreshMarker(prepared.stateRevision,options.source||'bulk-revision');}catch(markerError){console.warn('A revisão foi confirmada, mas o aviso em tempo real não pôde ser publicado.',markerError);}
     if(options.keepLocal!==true)await deleteBulkImportLocal(prepared.jobId);
     setProgress({stage:'Notas confirmadas no Firestore',block:prepared.chunkCount,totalBlocks:prepared.chunkCount,confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:100,message:'NOTAS CONFIRMADAS NO FIRESTORE.'});
     return {
       jobId:prepared.jobId,revision:prepared.revision,versionId:prepared.revision,stateRevision:prepared.stateRevision,prepared,
-      confirmedState:{notes:loaded.notes,clients:confirmedManifest.clients||[],clientLinks:confirmedManifest.clientLinks||{docs:{},names:{}},rules:confirmedManifest.rules||{},manifest:confirmedManifest},
+      confirmedState:{notes:confirmedNotesFromChunks,clients:confirmedManifest.clients||[],clientLinks:confirmedManifest.clientLinks||{docs:{},names:{}},rules:confirmedManifest.rules||{},manifest:confirmedManifest},
       activeRevisionBefore
     };
   }catch(error){
@@ -2115,7 +2332,7 @@ async function runFirestoreSynchronizationDiagnostic(){
   setSyncStatus('Testando sincronização...');
   try{
     const result=await testFirestoreImportAccess();
-    const base=await getBaseCloudSnapshot('Diagnóstico da base atual');const data=base.exists()?base.data()||{}:{};
+    const data=result.baseData||{};
     try{await waitForFirestoreWrites('Verificação de escritas pendentes');}catch(error){console.warn(error);}
     lastFirestoreDiagnostic={ok:true,at:nowISO(),notesCount:Number(data.notesCount)||0,activeRevision:activeCloudRevision(data),storageMode:data.notesStorageMode||'inline',lastError:''};
     const message=`CONEXÃO COM O FIRESTORE CONFIRMADA. Base: ${lastFirestoreDiagnostic.notesCount} nota(s). Modo: ${lastFirestoreDiagnostic.storageMode}. Revisão ativa: ${lastFirestoreDiagnostic.activeRevision||'—'}.`;
@@ -2132,7 +2349,7 @@ async function runFirestoreSynchronizationDiagnostic(){
 
 async function verifyVersionChunk(versionId,expected,options={}){
   const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionChunkRef(versionId,expected.index)),FIREBASE_WRITE_TIMEOUT_MS,`Conferência do bloco ${expected.index+1}`),{
-    label:`Conferência do bloco ${expected.index+1}`,onAttempt:options.onAttempt,onRetry:options.onRetry
+    label:`Conferência do bloco ${expected.index+1}`,readOnly:true,onAttempt:options.onAttempt,onRetry:options.onRetry
   });
   if(!snap.exists()) throw Object.assign(new Error(`Bloco ${expected.index+1} não encontrado após a gravação.`),{code:'not-found'});
   const data=snap.data()||{};
@@ -2164,7 +2381,7 @@ async function runWithConcurrency(items,limit,worker){
 }
 async function loadVersionedNotesFromVersion(versionId,expectedMeta=null,progressCallback=null){
   if(!versionId) throw Object.assign(new Error('Versão ativa de notas não informada.'),{code:'invalid-argument'});
-  const versionSnap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionRef(versionId)),FIREBASE_WRITE_TIMEOUT_MS,'Leitura da versão de notas'),{label:'Leitura da versão de notas'});
+  const versionSnap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionRef(versionId)),FIREBASE_WRITE_TIMEOUT_MS,'Leitura da versão de notas'),{label:'Leitura da versão de notas',readOnly:true});
   if(!versionSnap.exists()) throw Object.assign(new Error(`Versão ${versionId} não encontrada.`),{code:'not-found'});
   const version=versionSnap.data()||{};
   const chunkCount=Math.max(0,Number(expectedMeta?.chunkCount??version.chunkCount)||0);
@@ -2172,7 +2389,7 @@ async function loadVersionedNotesFromVersion(versionId,expectedMeta=null,progres
   const chunks=new Array(chunkCount);
   let verified=0;
   await runWithConcurrency(Array.from({length:chunkCount},(_,index)=>index),4,async index=>{
-    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionChunkRef(versionId,index)),FIREBASE_WRITE_TIMEOUT_MS,`Leitura do bloco ${index+1}`),{label:`Leitura do bloco ${index+1}`});
+    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionChunkRef(versionId,index)),FIREBASE_WRITE_TIMEOUT_MS,`Leitura do bloco ${index+1}`),{label:`Leitura do bloco ${index+1}`,readOnly:true});
     if(!snap.exists()) throw Object.assign(new Error(`Bloco ${index+1} da versão ativa não encontrado.`),{code:'not-found'});
     const data=snap.data()||{};const chunkNotes=Array.isArray(data.notes)?data.notes:[];
     const checksum=await sha256Hex(chunkNotes);
@@ -2231,7 +2448,7 @@ async function publishLegacyVersionedNotesState(options={}){
     const mainPayload={
       notes:[],clients:prepared.clients,clientsCount:prepared.clients.length,rules:prepared.rules,clientLinks:prepared.clientLinks,stateRevision,
       notesStorageMode:'versioned-chunks-v2',activeNotesVersion:versionId,notesCount:prepared.notesCount,notesChunkCount:prepared.chunkCount,notesChecksum:prepared.checksumGeral,
-      updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:'html-web-versioned-v2'
+      updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:clientInstanceId
     };
     await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(cloudRef(),mainPayload,{merge:true}),FIREBASE_WRITE_TIMEOUT_MS,'Publicação da versão ativa'),{label:'Publicação da versão ativa',onAttempt:retryUi('publicação',0,0),onRetry:retryWait('publicação',0,0)});
     setProgress({stage:'Verificando sincronização',confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:93});
@@ -2274,97 +2491,99 @@ async function loadNotesFromCloudData(data){
   const chunkCount=Math.max(0,Number(data?.notesChunkCount)||0);const loaded=[];
   for(let start=0;start<chunkCount;start+=20){
     const indexes=Array.from({length:Math.min(20,chunkCount-start)},(_,i)=>start+i);
-    const snaps=await Promise.all(indexes.map(index=>retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(cloudNotesChunkRef(index)),FIRESTORE_OPERATION_TIMEOUT,`Leitura do bloco antigo ${index+1}`),{label:`Leitura do bloco antigo ${index+1}`})));
+    const snaps=await Promise.all(indexes.map(index=>retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(cloudNotesChunkRef(index)),FIRESTORE_OPERATION_TIMEOUT,`Leitura do bloco antigo ${index+1}`),{label:`Leitura do bloco antigo ${index+1}`,readOnly:true})));
     snaps.forEach((snap,offset)=>{if(!snap.exists()) throw new Error(`Bloco de notas ${indexes[offset]} não encontrado no Firebase.`);const chunk=snap.data()||{};if(Array.isArray(chunk.notes)) loaded.push(...chunk.notes);});
   }
   cloudNotesStorageMode='chunks-v1';cloudNotesChunkCount=chunkCount;cloudNotesActiveVersion='';return loaded;
 }
-function saveState(){
-  if(bulkImportInProgress){bulkImportDirty=true;return;}
-  if(applyingCloudState)return;
-  scheduleCloudSave();
+function saveState(change){
+  if(applyingCloudState||applyingIncrementalSnapshot)return Promise.resolve({ok:true,skipped:true});
+  if(!change||!change.type){
+    const error=new Error('saveState exige o tipo explícito da alteração.');
+    console.error(error);return Promise.reject(error);
+  }
+  if(change.type==='bulk-revision')return saveFullRevision(change.options||change);
+  if(change.type==='individual-batch')return persistIndividualBatch(change.changes,{type:change.type,reason:change.reason,source:change.source});
+  if(['note-create','note-update','note-delete'].includes(change.type)){
+    const note=change.note||notes.find(item=>item.id===change.noteId);
+    return enqueueIncrementalChange({type:change.type,entity:'note',entityId:change.noteId||note?.id,op:change.type==='note-delete'?'delete':'upsert',data:note,reason:change.reason,source:change.source});
+  }
+  if(['client-create','client-update','client-delete'].includes(change.type)){
+    const client=change.client||clients.find(item=>item.id===change.clientId);
+    return enqueueIncrementalChange({type:change.type,entity:'client',entityId:change.clientId||client?.id,op:change.type==='client-delete'?'delete':'upsert',data:client,reason:change.reason,source:change.source});
+  }
+  if(change.type==='rules-update')return enqueueIncrementalChange({type:change.type,entity:'rules',entityId:'rules',op:'upsert',data:rules,reason:change.reason,source:change.source});
+  return Promise.reject(new Error(`Tipo de alteração não suportado: ${change.type}`));
 }
-function scheduleCloudSave(){
-  if(bulkImportInProgress){bulkImportDirty=true;return;}
-  if(applyingCloudState)return;
-  clearTimeout(window._cloudSaveTimer);
-  window._cloudSaveTimer=setTimeout(()=>{saveCloudState();},600);
+function scheduleCloudSave(change){
+  return saveState(change);
 }
 function cloudPayloadForSave(){
   return {notes:cleanForCloud(notes),clients:cleanForCloud(clients),rules:cleanForCloud(rules),clientLinks:cleanForCloud(clientLinks)};
 }
 function describeCloudSaveError(error){
   const code=normalizedFirebaseCode(error);const message=(error&&error.message)?String(error.message):'';const sizeKB=lastCloudPayloadBytes?Math.ceil(lastCloudPayloadBytes/1024):0;
-  if(code==='permission-denied') return `A GRAVAÇÃO FOI BLOQUEADA PELAS REGRAS DO FIRESTORE.${error?.firestorePath?` Caminho bloqueado: ${error.firestorePath}`:''}`;
-  if(code==='unauthenticated') return 'O Firebase recusou a gravação porque a sessão não está autenticada.';
-  if(code==='local-timeout') return message||'O Firebase não respondeu dentro do tempo limite.';
-  if(['unavailable','deadline-exceeded','network-request-failed'].includes(code)) return 'A conexão com o Firebase ficou indisponível durante a gravação.';
-  if(code==='resource-exhausted'||/maximum size|too large|exceeds.*size|1\s*MiB|1048576/i.test(message)) return `A base ultrapassou o limite de tamanho${sizeKB?` (aproximadamente ${sizeKB} KB)`:''}.`;
-  if(code==='invalid-argument') return `O Firebase rejeitou algum dado da importação${message?`: ${message}`:'.'}`;
-  return message||'O Firebase não confirmou a gravação da base.';
+  if(code==='permission-denied')return `A GRAVAÇÃO FOI BLOQUEADA PELAS REGRAS DO FIRESTORE.${error?.firestorePath?` Caminho bloqueado: ${error.firestorePath}`:''}`;
+  if(code==='unauthenticated')return 'O Firebase recusou a gravação porque a sessão não está autenticada.';
+  if(code==='local-timeout')return message||'O Firebase não respondeu dentro do tempo limite.';
+  if(['unavailable','deadline-exceeded','network-request-failed'].includes(code))return 'A conexão com o Firebase ficou indisponível durante a gravação.';
+  if(/maximum size|too large|exceeds.*size|1\s*MiB|1048576/i.test(message))return `A base ultrapassou o limite de tamanho${sizeKB?` (aproximadamente ${sizeKB} KB)`:''}.`;
+  if(code==='resource-exhausted'||code==='quota-exceeded')return quotaMessage();
+  if(code==='invalid-argument')return `O Firebase rejeitou algum dado da importação${message?`: ${message}`:'.'}`;
+  return message||'O Firebase não confirmou a gravação.';
 }
-async function saveCloudState(options={}){
-  clearTimeout(window._cloudSaveTimer);lastCloudSaveError=null;
-  if(applyingCloudState&&!options.allowDuringApply)return true;
-  if(bulkImportInProgress&&!options.allowDuringBulk){bulkImportDirty=true;return true;}
-  let ownsGuard=false;
+async function saveFullRevision(options={}){
+  if(fullRevisionInProgress)throw Object.assign(new Error('Já existe uma publicação completa em andamento.'),{code:'failed-precondition'});
+  ensureFirestoreWriteAllowed();fullRevisionInProgress=true;lastCloudSaveError=null;
+  const previousBulkFlag=bulkImportInProgress;
   try{
-    const ok=await waitForFirebaseReady();if(!ok)throw Object.assign(new Error('Firebase indisponível.'),{code:'unavailable'});
+    await flushIncrementalQueue();
     dedupeClients();validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
-    const payload=cloudPayloadForSave();lastCloudPayloadBytes=estimateJsonBytes(payload);
-    const useVersioned=options.forceVersioned||cloudNotesStorageMode==='revision-chunks'||cloudNotesStorageMode==='versioned-chunks-v2'||payload.notes.length>=200||lastCloudPayloadBytes>CLOUD_INLINE_SAFE_BYTES;
-    if(useVersioned){
-      if(!bulkImportInProgress){bulkImportInProgress=true;ownsGuard=true;queuedCloudSnapshot=null;}
-      setSyncStatus('Salvando versão de notas...');
-      const result=await publishVersionedNotesState({notes:payload.notes,clients:payload.clients,rules:payload.rules,clientLinks:payload.clientLinks,source:options.source||'SAVE_STATE',notesCountBefore:notes.length,createJob:options.createJob!==false,keepLocal:false,onProgress:options.onProgress});
-      await reloadConfirmedApplicationState(result.versionId,result.stateRevision,{render:options.renderAfterSave!==false,resetNotesPage:false,syncStatus:'Sincronizado'});
-    }else{
-      setSyncStatus('Salvando...');const stateRevision=createStateRevision();const notesChecksum=await sha256Hex(payload.notes);
-      await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(cloudRef(),{
-        notes:payload.notes,clients:payload.clients,clientsCount:payload.clients.length,rules:payload.rules,clientLinks:payload.clientLinks,stateRevision,
-        notesCount:payload.notes.length,notesChecksum,notesStorageMode:'inline',notesChunkCount:0,activeNotesVersion:'',activeChunkRevision:'',updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:'html-web'
-      },{merge:true}),FIRESTORE_OPERATION_TIMEOUT,'Gravação da base principal'),{label:'Gravação da base principal'});
-      await waitForFirestoreWrites('Confirmação da base principal');
-      await reloadConfirmedApplicationState('',stateRevision,{render:options.renderAfterSave!==false,resetNotesPage:false,syncStatus:'Sincronizado'});
-    }
-    setSyncStatus('Sincronizado');lastCloudSaveError=null;return true;
+    const draft=createImportDraftFromCurrentState();
+    setSyncStatus('Publicando revisão completa...');
+    const result=await saveImportDraftToFirestore(draft,{source:options.source||'BULK_REVISION',keepLocal:false,onProgress:options.onProgress});
+    await applyApplicationState(result.confirmedState.manifest,{loadedNotes:result.confirmedState.notes,render:options.renderAfterSave!==false,resetNotesPage:false,syncStatus:'Sincronizado'});
+    lastConfirmedVersionId=result.revision;lastConfirmedRevision=result.stateRevision;
+    setSyncStatus('Sincronizado');return true;
   }catch(error){
-    lastCloudSaveError=error||new Error('Falha desconhecida ao salvar.');
-    console.error('Erro ao salvar no Firebase:',error,{payloadBytes:lastCloudPayloadBytes,notesCount:notes.length,clientsCount:clients.length,notesStorageMode:cloudNotesStorageMode});
-    const code=normalizedFirebaseCode(error);if(code==='permission-denied')setSyncStatus('Permissão negada');else if(code==='local-timeout')setSyncStatus('Tempo excedido');else if(code==='resource-exhausted')setSyncStatus('Base muito grande');else setSyncStatus('Erro ao sincronizar');
+    lastCloudSaveError=error;console.error('Erro ao publicar revisão completa:',error);
+    if(normalizedFirebaseCode(error)==='resource-exhausted')blockFirestoreForQuota(error);
+    else setSyncStatus('Erro ao sincronizar');
     cloudToast(describeCloudSaveError(error));return false;
-  }finally{if(ownsGuard)finishBulkImportGuard({expectedVersionId:cloudNotesActiveVersion,expectedRevision:currentStateRevision});}
+  }finally{fullRevisionInProgress=false;bulkImportInProgress=previousBulkFlag;}
+}
+
+async function saveCloudState(options={}){
+  return saveFullRevision({...options,source:options.source||'EXPLICIT_BULK_REVISION'});
 }
 async function loadCloudState(){
   try{
     cloudLoadHadError=false;const ok=await waitForFirebaseReady();
     if(!ok){cloudLoadHadError=true;setSyncStatus('Erro de conexão');return false;}
-    setSyncStatus('Carregando nuvem...');const snap=await getBaseCloudSnapshot('Carregamento da base principal');
-    if(!snap.exists()){setSyncStatus('Criando base...');return false;}
+    setSyncStatus('Carregando nuvem...');
+    const started=Date.now();const snap=await getBaseCloudSnapshot('Carregamento único da base principal');
+    firestoreDebugLog('READ',{type:'initial-load',path:'livroCaixa/basePrincipal',reads:1,reason:'login',source:'loadCloudState',durationMs:Date.now()-started});
+    if(!snap.exists()){setSyncStatus('Base vazia');return false;}
     await applyApplicationState(snap.data()||{},{render:false,resetNotesPage:false,syncStatus:'Sincronizado'});
     setSyncStatus('Sincronizado');return true;
   }catch(error){
     cloudLoadHadError=true;console.error('Erro ao carregar Firestore:',error);
     if(normalizedFirebaseCode(error)==='permission-denied'){setSyncStatus('Permissão negada');cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');}
+    else if(normalizedFirebaseCode(error)==='resource-exhausted')blockFirestoreForQuota(error);
     else{setSyncStatus('Erro ao carregar');cloudToast('Erro ao carregar dados da nuvem.');}
     return false;
   }
 }
 function startCloudListener(){
-  if(cloudListenerStarted||!window.firebaseDb||!window.firebaseFns)return;
-  cloudListenerStarted=true;
-  window.firebaseFns.onSnapshot(cloudRef(),async snap=>{
-    if(!snap.exists())return;
-    if(bulkImportInProgress||applyingCloudState){queuedCloudSnapshot=snap;return;}
-    try{
-      await applyApplicationState(snap.data()||{},{render:true,resetNotesPage:false,syncStatus:'Sincronizado'});
-    }catch(error){
-      if(normalizedFirebaseCode(error)==='aborted')return;
-      console.error('Erro ao aplicar o estado do Firebase:',error);setSyncStatus('Erro ao carregar notas');cloudToast('Não foi possível aplicar o estado completo da nuvem.');
-    }
+  if(!window.firebaseDb||!window.firebaseFns)return;
+  stopCloudListener();cloudListenerStarted=true;
+  cloudListenerUnsubscribe=window.firebaseFns.onSnapshot(liveChangesCollection(),{includeMetadataChanges:true},snapshot=>{
+    if(bulkImportInProgress||fullRevisionInProgress||applyingCloudState){queuedCloudSnapshot=snapshot;return;}
+    applyLiveChangesSnapshot(snapshot);
   },error=>{
-    console.error('Erro no listener Firebase:',error);
+    console.error('Erro no listener incremental Firebase:',error);
     if(normalizedFirebaseCode(error)==='permission-denied'){setSyncStatus('Permissão negada');cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');}
+    else if(normalizedFirebaseCode(error)==='resource-exhausted')blockFirestoreForQuota(error);
     else{setSyncStatus('Erro de conexão');cloudToast('Erro de conexão com a nuvem.');}
   });
 }
@@ -2561,7 +2780,7 @@ function repairClientsAndLinks(options={}){
   });
   dedupeClients();const validation=validateNoteClientRelationships(notes,clients,{rebuildLinks:true});const changed=before!==stateSignature();
   if(options.render!==false)synchronizeAllViewsAfterStateChange({resetNotesPage:false});
-  if(shouldSave&&changed&&!applyingCloudState&&!bulkImportInProgress)saveState();
+  if(shouldSave&&changed&&!applyingCloudState&&!bulkImportInProgress)saveState({type:'bulk-revision',source:'REPROCESS_LINKS'});
   if(!silent)toast(changed?'Vínculos reprocessados e sincronizados.':'Vínculos conferidos. Nenhuma alteração necessária.');
   return {changed,validation};
 }
@@ -2589,24 +2808,33 @@ function classifyNote(note,options={}){
   }
   return note;
 }
-function reclassifyAll(){
-  notes.forEach(n=>{ linkClientAndTipo(n,{create:false}); classifyNote(n); });
-  saveState(); renderNotes(); renderClientes();
+async function reclassifyAll(){
+  const previous=cloneStateValue({notes,clients,clientLinks,rules});
+  notes.forEach(n=>{linkClientAndTipo(n,{create:false});classifyNote(n);});
+  renderNotes();renderClientes();
+  const saved=await saveFullRevision({source:'REAPPLY_ALL_RULES',renderAfterSave:true});
+  if(!saved){notes=previous.notes;clients=previous.clients;clientLinks=previous.clientLinks;rules=previous.rules;synchronizeAllViewsAfterStateChange({resetNotesPage:false});toast('As regras não foram reaplicadas na nuvem. Estado anterior restaurado.');return;}
   toast('Regras reaplicadas em todas as notas.');
 }
-function saveRulesToggles(){
+async function saveRulesToggles(){
+  const previous=cloneStateValue(rules);
   rules.sameDoc=document.getElementById('rule-samedoc').checked;
   rules.sameName=document.getElementById('rule-samename').checked;
-  saveState();
+  try{await saveState({type:'rules-update',reason:'alteração dos seletores de regras',source:'saveRulesToggles'});}
+  catch(error){rules=previous;renderRegras();toast('Não foi possível sincronizar as regras. Alteração revertida.');}
 }
-function addKeyword(){
-  const inp=document.getElementById('newKeyword');
-  const v=upperText(inp.value);
-  if(!v) return;
-  if(!rules.keywords.includes(v)) rules.keywords.push(v);
-  inp.value=''; saveState(); renderRegras();
+async function addKeyword(){
+  const inp=document.getElementById('newKeyword');const v=upperText(inp.value);if(!v)return;
+  const previous=cloneStateValue(rules);
+  if(!rules.keywords.includes(v))rules.keywords.push(v);inp.value='';renderRegras();
+  try{await saveState({type:'rules-update',reason:'adição de palavra-chave',source:'addKeyword'});}
+  catch(error){rules=previous;renderRegras();toast('Não foi possível sincronizar a palavra-chave.');}
 }
-function removeKeyword(k){ rules.keywords=rules.keywords.filter(x=>x!==k); saveState(); renderRegras(); }
+async function removeKeyword(k){
+  const previous=cloneStateValue(rules);rules.keywords=rules.keywords.filter(x=>x!==k);renderRegras();
+  try{await saveState({type:'rules-update',reason:'remoção de palavra-chave',source:'removeKeyword'});}
+  catch(error){rules=previous;renderRegras();toast('Não foi possível remover a palavra-chave na nuvem.');}
+}
 function renderRegras(){
   document.getElementById('rule-samedoc').checked=rules.sameDoc;
   document.getElementById('rule-samename').checked=rules.sameName;
@@ -2797,18 +3025,33 @@ function askRemoveNote(id){
     </div>`;
   document.getElementById('modalOverlay').classList.add('show');
 }
-function confirmRemoveNote(){
-  const id=pendingNoteRemoveId; if(!id) return;
-  notes=notes.filter(n=>n.id!==id);
-  pendingNoteRemoveId=null;
-  saveState(); closeDetail(); renderNotes(); renderClientes(); fillClientSelect();
-  toast('Nota excluída.');
+async function confirmRemoveNote(){
+  const id=pendingNoteRemoveId;if(!id)return;
+  const index=notes.findIndex(n=>n.id===id);if(index<0)return;
+  const removed=cloneStateValue(notes[index]);const token=nextLocalEntityMutationVersion('note',id);
+  notes.splice(index,1);pendingNoteRemoveId=null;closeDetail();renderNotes();renderClientes();fillClientSelect();
+  try{
+    await saveState({type:'note-delete',noteId:id,reason:'exclusão individual de nota',source:'confirmRemoveNote'});
+    if(isLatestLocalEntityMutation(token))toast('Nota excluída.');
+  }catch(error){
+    if(isLatestLocalEntityMutation(token)){notes.splice(Math.min(index,notes.length),0,normalizeNote(removed));renderNotes();renderClientes();fillClientSelect();toast('A exclusão falhou. A nota foi restaurada.');}
+  }
 }
-function setStatus(id, status){
-  const n=notes.find(x=>x.id===id); if(!n) return;
-  n.status=status;
-  n.motivoStatus=autoReason(status);
-  saveState(); renderNotes(); renderClientes();
+async function setStatus(id,status){
+  const n=notes.find(x=>x.id===id);if(!n)return;
+  if(!statusRollbackBase.has(id))statusRollbackBase.set(id,{status:n.status,motivoStatus:n.motivoStatus});
+  const token=nextLocalEntityMutationVersion('note',id);
+  n.status=status;n.motivoStatus=autoReason(status);renderNotes();renderClientes();
+  try{
+    await saveState({type:'note-update',noteId:id,note:n,reason:'alteração manual de status',source:'setStatus'});
+    if(isLatestLocalEntityMutation(token))statusRollbackBase.delete(id);
+  }catch(error){
+    if(isLatestLocalEntityMutation(token)){
+      const base=statusRollbackBase.get(id);statusRollbackBase.delete(id);
+      if(base){n.status=base.status;n.motivoStatus=base.motivoStatus;}
+      renderNotes();renderClientes();toast('Não foi possível sincronizar o status. Alteração revertida.');
+    }
+  }
 }
 /* ---------- cópia / exportação ---------- */
 function buildTSV(list){
@@ -2889,23 +3132,17 @@ function openDetail(id){
     </div>`;
   document.getElementById('modalOverlay').classList.add('show');
 }
-function saveDetail(){
-  const n=notes.find(x=>x.id===selectedNoteId); if(!n) return;
-  n.tipo=document.getElementById('det-tipo').value;
-  n.origem=document.getElementById('det-origem').value;
-  n.status=document.getElementById('det-status').value;
-  n.motivoStatus=upperText(document.getElementById('det-motivo').value||autoReason(n.status));
-  n.clienteId=document.getElementById('det-cliente').value||null;
-  n.observacoes=upperText(document.getElementById('det-obs').value);
-  if(n.clienteId) learnClientFromNote(n,n.clienteId);
-  normalizeNote(n);
-  fillRenatoReferenceNonIEData(n);
-  fillRenatoMissingIEs(n);
-  applyRenatoInternalRule(n,{preserveIncluded:true});
-  registerRenatoIEsOnClient(n);
-  dedupeClients();
-  saveState(); closeDetail(); renderNotes(); renderClientes();
-  toast('Nota atualizada.');
+async function saveDetail(){
+  const n=notes.find(x=>x.id===selectedNoteId);if(!n)return;
+  const previous=cloneStateValue({notes,clients,clientLinks});const beforeClients=new Map(clients.map(c=>[c.id,JSON.stringify(cleanForCloud(c))]));
+  n.tipo=document.getElementById('det-tipo').value;n.origem=document.getElementById('det-origem').value;n.status=document.getElementById('det-status').value;
+  n.motivoStatus=upperText(document.getElementById('det-motivo').value||autoReason(n.status));n.clienteId=document.getElementById('det-cliente').value||null;n.observacoes=upperText(document.getElementById('det-obs').value);
+  if(n.clienteId)learnClientFromNote(n,n.clienteId);normalizeNote(n);fillRenatoReferenceNonIEData(n);fillRenatoMissingIEs(n);applyRenatoInternalRule(n,{preserveIncluded:true});registerRenatoIEsOnClient(n);dedupeClients();
+  const changes=[{type:'note-update',entity:'note',entityId:n.id,op:'upsert',data:n,reason:'edição individual da nota',source:'saveDetail'}];
+  clients.forEach(client=>{if(beforeClients.get(client.id)!==JSON.stringify(cleanForCloud(client)))changes.push({type:beforeClients.has(client.id)?'client-update':'client-create',entity:'client',entityId:client.id,op:'upsert',data:client,reason:'cliente alterado pela edição da nota',source:'saveDetail'});});
+  closeDetail();renderNotes();renderClientes();
+  try{await saveState({type:'individual-batch',changes,reason:'edição de nota e vínculos afetados',source:'saveDetail'});toast('Nota atualizada.');}
+  catch(error){notes=previous.notes.map(normalizeNote);clients=previous.clients.map(normalizeClient);clientLinks=normalizeClientLinksShape(previous.clientLinks);synchronizeAllViewsAfterStateChange({resetNotesPage:false});toast('A atualização falhou. Dados anteriores restaurados.');}
 }
 function closeDetail(){ document.getElementById('modalOverlay').classList.remove('show'); selectedNoteId=null; pendingNoteRemoveId=null; pendingRenatoDeleteClientId=null; }
 document.getElementById('modalOverlay').addEventListener('click', e=>{ if(e.target.id==='modalOverlay') closeDetail(); });
@@ -2976,20 +3213,17 @@ function openClientForm(){
   ['cf-nome','cf-doc','cf-ie','cf-apelidos','cf-mun','cf-uf','cf-obs'].forEach(id=>document.getElementById(id).value='');
 }
 function closeClientForm(){ document.getElementById('clientFormCard').style.display='none'; }
-function saveClientForm(){
-  const nome=cleanClientName(upperText(document.getElementById('cf-nome').value));
-  if(!nome){ toast('Informe apenas o nome/razão social do cliente.'); return; }
-  const client=upsertClientFromParty({
-    name:nome, doc:coerceSpreadsheetText(document.getElementById('cf-doc').value).trim(), ie:document.getElementById('cf-ie').value.trim(),
-    municipio:document.getElementById('cf-mun').value.trim(), uf:document.getElementById('cf-uf').value.trim()
-  });
-  const aliases=uniqueCleanAliases(document.getElementById('cf-apelidos').value.split(','), nome);
-  aliases.forEach(a=>addClientAlias(client,a));
-  client.obs=upperText(document.getElementById('cf-obs').value);
-  closeClientForm();
-  notes.forEach(n=>linkClientAndTipo(n,{create:false}));
-  saveState(); renderClientes(); renderNotes();
-  toast('Cliente cadastrado/atualizado.');
+async function saveClientForm(){
+  const nome=cleanClientName(upperText(document.getElementById('cf-nome').value));if(!nome){toast('Informe apenas o nome/razão social do cliente.');return;}
+  const previous=cloneStateValue({notes,clients,clientLinks});const beforeNotes=new Map(notes.map(n=>[n.id,JSON.stringify(cleanForCloud(n))]));const beforeClients=new Map(clients.map(c=>[c.id,JSON.stringify(cleanForCloud(c))]));
+  const client=upsertClientFromParty({name:nome,doc:coerceSpreadsheetText(document.getElementById('cf-doc').value).trim(),ie:document.getElementById('cf-ie').value.trim(),municipio:document.getElementById('cf-mun').value.trim(),uf:document.getElementById('cf-uf').value.trim()});
+  uniqueCleanAliases(document.getElementById('cf-apelidos').value.split(','),nome).forEach(a=>addClientAlias(client,a));client.obs=upperText(document.getElementById('cf-obs').value);closeClientForm();notes.forEach(n=>linkClientAndTipo(n,{create:false}));dedupeClients();
+  const changes=[];
+  clients.forEach(item=>{if(beforeClients.get(item.id)!==JSON.stringify(cleanForCloud(item)))changes.push({type:beforeClients.has(item.id)?'client-update':'client-create',entity:'client',entityId:item.id,op:'upsert',data:item,reason:'cadastro ou edição individual de cliente',source:'saveClientForm'});});
+  notes.forEach(note=>{if(beforeNotes.get(note.id)!==JSON.stringify(cleanForCloud(note)))changes.push({type:'note-update',entity:'note',entityId:note.id,op:'upsert',data:note,reason:'vínculo afetado pelo cliente',source:'saveClientForm'});});
+  renderClientes();renderNotes();fillClientSelect();
+  try{await saveState({type:'individual-batch',changes,reason:'cliente e somente vínculos afetados',source:'saveClientForm'});toast('Cliente cadastrado/atualizado.');}
+  catch(error){notes=previous.notes.map(normalizeNote);clients=previous.clients.map(normalizeClient);clientLinks=normalizeClientLinksShape(previous.clientLinks);synchronizeAllViewsAfterStateChange({resetNotesPage:false});toast('Não foi possível sincronizar o cliente. Estado anterior restaurado.');}
 }
 function clientStats(id,statsMap=null){
   const stats=(statsMap||buildClientNoteStats(notes)).get(id)||{quantidade:0,valorTotal:0,naoIncluido:0,incluido:0,naoNecessario:0};
@@ -3154,75 +3388,20 @@ function createRenatoNotesBackup(client, result){
   }
 }
 async function confirmDeleteRenatoNotes(){
-  const typed=document.getElementById('renatoDeleteConfirmation')?.value || '';
-  if(typed!==RENATO_DELETE_CONFIRMATION){
-    toast(`Digite exatamente ${RENATO_DELETE_CONFIRMATION}.`);
-    return;
-  }
-  const client=clients.find(c=>c.id===pendingRenatoDeleteClientId && isRenatoClientRecord(c));
-  if(!client){
-    toast('Cadastro do Renato não localizado com segurança.');
-    return;
-  }
-
-  // Recalcular no instante da exclusão para não usar uma lista antiga.
+  const typed=document.getElementById('renatoDeleteConfirmation')?.value||'';
+  if(typed!==RENATO_DELETE_CONFIRMATION){toast(`Digite exatamente ${RENATO_DELETE_CONFIRMATION}.`);return;}
+  const client=clients.find(c=>c.id===pendingRenatoDeleteClientId&&isRenatoClientRecord(c));
+  if(!client){toast('Cadastro do Renato não localizado com segurança.');return;}
   const result=collectRenatoClientNotes(client);
-  if(!result.eligible.length){
-    pendingRenatoDeleteClientId=null;
-    closeDetail();
-    toast('Nenhuma nota vinculada ao cliente Renato foi encontrada.');
-    return;
-  }
-  const button=document.getElementById('confirmRenatoDeleteButton');
-  if(button){button.disabled=true;button.textContent='Gerando backup...';}
-  if(!createRenatoNotesBackup(client,result)){
-    if(button){button.disabled=false;button.textContent='Excluir notas do Renato';}
-    toast('Não foi possível gerar o backup. Nenhuma nota foi excluída.');
-    return;
-  }
-
-  const previousNotes=notes.slice();
-  const idsToDelete=new Set(result.eligible.map(n=>n.id));
-  clearTimeout(window._cloudSaveTimer);
-  notes=notes.filter(note=>!idsToDelete.has(note.id));
-  if(button){button.textContent='Salvando exclusão...';}
-
-  const saved=await saveCloudState();
-  if(!saved){
-    notes=previousNotes;
-    renderNotes();
-    renderClientes();
-    fillClientSelect();
-    document.getElementById('modalTitle').textContent='Exclusão não concluída';
-    document.getElementById('modalBody').innerHTML=`
-      <div class="confirm-box"><div class="warn">A exclusão não foi concluída. As notas foram restauradas localmente.</div></div>
-      <div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button></div>`;
-    toast('A exclusão não foi concluída. As notas foram restauradas localmente.');
-    return;
-  }
-
-  if(selectedNoteId && idsToDelete.has(selectedNoteId)) selectedNoteId=null;
-  if(selectedDanfeNoteId && idsToDelete.has(selectedDanfeNoteId)) closeDanfe();
-  pendingNoteRemoveId=null;
-  pendingRenatoDeleteClientId=null;
-  notesPage=1;
-  closeDetail();
-  renderNotes();
-  renderClientes();
-  fillClientSelect();
-
-  document.getElementById('modalTitle').textContent='Notas excluídas';
-  document.getElementById('modalBody').innerHTML=`
-    <div class="confirm-box">
-      <div class="msg" style="font-weight:700;">${result.eligible.length} notas do cliente ${escapeHTML(RENATO_NAME)} foram excluídas. O cadastro do cliente foi preservado.</div>
-    </div>
-    <div class="field readonly" style="margin-top:14px;"><label>Quantidade removida</label><input value="${result.eligible.length}" readonly></div>
-    <div class="field readonly"><label>Valor total removido</label><input value="${escapeHTML(fmtBRL(result.totalValue))}" readonly></div>
-    <div class="field readonly"><label>Por status</label><textarea readonly>Não incluído: ${result.byStatus['Não incluído']}\nIncluído: ${result.byStatus['Incluído']}\nNão necessário: ${result.byStatus['Não necessário']}</textarea></div>
-    <div class="field readonly"><label>Notas protegidas por conflito</label><input value="${result.protectedConflicts.length}" readonly></div>
-    <div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button></div>`;
-  document.getElementById('modalOverlay').classList.add('show');
-  toast(`${result.eligible.length} notas do Renato foram excluídas. Cadastro preservado.`);
+  if(!result.eligible.length){pendingRenatoDeleteClientId=null;closeDetail();toast('Nenhuma nota vinculada ao cliente Renato foi encontrada.');return;}
+  const button=document.getElementById('confirmRenatoDeleteButton');if(button){button.disabled=true;button.textContent='Gerando backup...';}
+  if(!createRenatoNotesBackup(client,result)){if(button){button.disabled=false;button.textContent='Excluir notas do Renato';}toast('Não foi possível gerar o backup. Nenhuma nota foi excluída.');return;}
+  const previousNotes=cloneStateValue(notes);const idsToDelete=new Set(result.eligible.map(n=>n.id));notes=notes.filter(note=>!idsToDelete.has(note.id));if(button)button.textContent='Salvando exclusão...';renderNotes();renderClientes();fillClientSelect();
+  const changes=result.eligible.map(note=>({type:'note-delete',entity:'note',entityId:note.id,op:'delete',reason:'exclusão segura das notas do Renato',source:'confirmDeleteRenatoNotes'}));
+  try{await persistIndividualBatch(changes,{type:'renato-notes-delete',reason:'somente notas selecionadas',source:'confirmDeleteRenatoNotes'});}
+  catch(error){notes=previousNotes.map(normalizeNote);renderNotes();renderClientes();fillClientSelect();document.getElementById('modalTitle').textContent='Exclusão não concluída';document.getElementById('modalBody').innerHTML=`<div class="confirm-box"><div class="warn">A exclusão não foi concluída. As notas foram restauradas localmente.</div></div><div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button></div>`;toast('A exclusão não foi concluída. As notas foram restauradas localmente.');return;}
+  if(selectedNoteId&&idsToDelete.has(selectedNoteId))selectedNoteId=null;if(selectedDanfeNoteId&&idsToDelete.has(selectedDanfeNoteId))closeDanfe();pendingNoteRemoveId=null;pendingRenatoDeleteClientId=null;notesPage=1;closeDetail();renderNotes();renderClientes();fillClientSelect();
+  document.getElementById('modalTitle').textContent='Notas excluídas';document.getElementById('modalBody').innerHTML=`<div class="confirm-box"><div class="msg" style="font-weight:700;">${result.eligible.length} notas do cliente ${escapeHTML(RENATO_NAME)} foram excluídas. O cadastro do cliente foi preservado.</div></div><div class="field readonly" style="margin-top:14px;"><label>Quantidade removida</label><input value="${result.eligible.length}" readonly></div><div class="field readonly"><label>Valor total removido</label><input value="${escapeHTML(fmtBRL(result.totalValue))}" readonly></div><div class="field readonly"><label>Por status</label><textarea readonly>Não incluído: ${result.byStatus['Não incluído']}\nIncluído: ${result.byStatus['Incluído']}\nNão necessário: ${result.byStatus['Não necessário']}</textarea></div><div class="field readonly"><label>Notas protegidas por conflito</label><input value="${result.protectedConflicts.length}" readonly></div><div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button></div>`;document.getElementById('modalOverlay').classList.add('show');toast(`${result.eligible.length} notas do Renato foram excluídas. Cadastro preservado.`);
 }
 function openClientDetail(id){
   const c=clients.find(x=>x.id===id); if(!c) return;
@@ -3291,48 +3470,17 @@ function askRemoveClient(id){
   document.getElementById('modalOverlay').classList.add('show');
 }
 async function confirmRemoveClient(){
-  const id=pendingClientRemoveId; if(!id) return;
-  const client=clients.find(c=>c.id===id); if(!client) return;
-
-  // Recalcula no momento da confirmação para não usar uma lista desatualizada.
-  const linkedNotes=collectClientNotesForRemoval(client);
-  const idsToDelete=new Set(linkedNotes.map(n=>n.id));
-  const removedCount=linkedNotes.length;
-
-  const previousNotes=notes.slice();
-  const previousClients=clients.slice();
-  const previousClientLinks=JSON.parse(JSON.stringify(clientLinks));
-
-  notes=notes.filter(note=>!idsToDelete.has(note.id));
-  clients=clients.filter(c=>c.id!==id);
-  Object.keys(clientLinks.docs).forEach(k=>{ if(clientLinks.docs[k]===id) delete clientLinks.docs[k]; });
-  Object.keys(clientLinks.names).forEach(k=>{ if(clientLinks.names[k]===id) delete clientLinks.names[k]; });
-
-  const saved=await saveCloudState();
-  if(!saved){
-    notes=previousNotes;
-    clients=previousClients;
-    clientLinks=previousClientLinks;
-    pendingClientRemoveId=null;
-    closeDetail();
-    renderClientes();
-    renderNotes();
-    toast('A remoção não foi concluída. Cliente e notas foram restaurados.');
-    return;
-  }
-
-  if(selectedNoteId && idsToDelete.has(selectedNoteId)) selectedNoteId=null;
-  if(selectedDanfeNoteId && idsToDelete.has(selectedDanfeNoteId)) closeDanfe();
-  if(pendingNoteRemoveId && idsToDelete.has(pendingNoteRemoveId)) pendingNoteRemoveId=null;
-
-  pendingClientRemoveId=null;
-  notesPage=1;
-  closeDetail();
-  renderClientes();
-  renderNotes();
-  toast(removedCount
-    ? `Cliente removido e ${removedCount} nota${removedCount===1?' excluída':'s excluídas'}.`
-    : 'Cliente removido.');
+  const id=pendingClientRemoveId;if(!id)return;const client=clients.find(c=>c.id===id);if(!client)return;
+  const linkedNotes=collectClientNotesForRemoval(client);const idsToDelete=new Set(linkedNotes.map(n=>n.id));const removedCount=linkedNotes.length;
+  const previous=cloneStateValue({notes,clients,clientLinks});
+  notes=notes.filter(note=>!idsToDelete.has(note.id));clients=clients.filter(c=>c.id!==id);
+  Object.keys(clientLinks.docs).forEach(k=>{if(clientLinks.docs[k]===id)delete clientLinks.docs[k];});Object.keys(clientLinks.names).forEach(k=>{if(clientLinks.names[k]===id)delete clientLinks.names[k];});
+  const changes=[{type:'client-delete',entity:'client',entityId:id,op:'delete',reason:'exclusão individual de cliente',source:'confirmRemoveClient'},...linkedNotes.map(note=>({type:'note-delete',entity:'note',entityId:note.id,op:'delete',reason:'nota vinculada ao cliente excluído',source:'confirmRemoveClient'}))];
+  closeDetail();renderClientes();renderNotes();fillClientSelect();
+  try{await saveState({type:'individual-batch',changes,reason:'cliente e registros diretamente vinculados',source:'confirmRemoveClient'});}
+  catch(error){notes=previous.notes.map(normalizeNote);clients=previous.clients.map(normalizeClient);clientLinks=normalizeClientLinksShape(previous.clientLinks);pendingClientRemoveId=null;synchronizeAllViewsAfterStateChange({resetNotesPage:false});toast('A remoção falhou. Cliente e notas foram restaurados.');return;}
+  if(selectedNoteId&&idsToDelete.has(selectedNoteId))selectedNoteId=null;if(selectedDanfeNoteId&&idsToDelete.has(selectedDanfeNoteId))closeDanfe();if(pendingNoteRemoveId&&idsToDelete.has(pendingNoteRemoveId))pendingNoteRemoveId=null;
+  pendingClientRemoveId=null;notesPage=1;toast(removedCount?`Cliente removido e ${removedCount} nota${removedCount===1?' excluída':'s excluídas'}.`:'Cliente removido.');
 }
 function renderClientes(){
   const tbody=document.getElementById('clientsTbody');if(!tbody)return;
@@ -4125,7 +4273,7 @@ function confirmPreviewImportLegacy(){
   });
   dedupeClients();
   migrateRenatoNotes({silent:true,save:false,render:false});
-  saveState();
+  saveState({type:'bulk-revision',source:'LEGACY_IMPORT'});
   const totalAfter=notes.length;
   const summary=importSummaryFromCounts(count,totalBefore,totalAfter);
   setImportSummary(pendingPreview.source,summary);
@@ -4156,7 +4304,7 @@ function uploadBackup(file){
       };
       await applyApplicationState(backupState,{render:false,resetNotesPage:true});
       repairClientsAndLinks({silent:true,save:false,render:false});migrateRenatoNotes({silent:true,save:false,render:false});validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
-      const saved=await saveCloudState({forceVersioned:notes.length>=200,source:'BACKUP_RESTORE',renderAfterSave:true});
+      const saved=await saveFullRevision({source:'BACKUP_RESTORE',renderAfterSave:true});
       if(saved)toast('Backup restaurado, confirmado na nuvem e todas as abas sincronizadas.');
     }catch(error){console.error('Backup inválido.',error);toast('Arquivo de backup inválido.');}
   };
@@ -4177,7 +4325,7 @@ function loadDemoData(){
   ];
   notes=demo.map(d=>normalizeNote(Object.assign({id:uid(), arquivoOrigem:'dados_exemplo.xml', dataImportacao:nowISO(), observacoes:''}, d)));
   notes.forEach(n=>{ linkClientAndTipo(n,{create:false}); classifyNote(n); });
-  saveState();
+  saveState({type:'bulk-revision',source:'DEMO_DATA'});
 }
 
 function runRenatoReferenceSelfTest(){
@@ -4622,7 +4770,7 @@ async function saveDanfePayload(payload,progressOptions={}){
   const ok=await waitForFirebaseReady();if(!ok)throw Object.assign(new Error('Firebase indisponível.'),{code:'unavailable'});
   let existing={};
   try{
-    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(danfeDocRef(key)),FIREBASE_WRITE_TIMEOUT_MS,`Leitura da DANFE ${key}`),{label:`Leitura da DANFE ${key}`,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
+    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(danfeDocRef(key)),FIREBASE_WRITE_TIMEOUT_MS,`Leitura da DANFE ${key}`),{label:`Leitura da DANFE ${key}`,readOnly:true,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
     if(snap.exists())existing=snap.data()||{};
   }catch(error){if(normalizedFirebaseCode(error)!=='not-found')console.warn('Não foi possível consultar a DANFE anterior.',error);}
   const items=Array.isArray(payload.itens)?payload.itens.map(compactObject).filter(Boolean):[];
@@ -4866,15 +5014,14 @@ async function confirmPreviewImport(){
       });
       if(referenceChanged){
         try{
-          const detailDraft=createImportDraftFromCurrentState();
-          const referenceResult=await saveImportDraftToFirestore(detailDraft,{source:'IMPORT_DANFE_REFERENCES',keepLocal:false,onProgress:patch=>updateBulkImportProgress({...patch,title:'Atualizando referências das DANFEs'})});
-          publishedVersion=referenceResult.revision;publishedRevision=referenceResult.stateRevision;serverConfirmed=true;
-          await applyApplicationState(referenceResult.confirmedState.manifest,{loadedNotes:referenceResult.confirmedState.notes,render:true,resetNotesPage:false,syncStatus:'Notas confirmadas no Firestore'});rebuildNotesByKey();
-          lastConfirmedVersionId=publishedVersion;lastConfirmedRevision=publishedRevision;
+          const changedNotes=[];
+          notes.forEach(note=>{const key=onlyDigits(note.chaveAcesso||'');if(payloads.has(key))changedNotes.push({type:'note-update',entity:'note',entityId:note.id,op:'upsert',data:note,reason:'referência de DANFE após importação',source:'IMPORT_DANFE_REFERENCES'});});
+          await persistIndividualBatch(changedNotes,{type:'danfe-reference-update',reason:'atualização incremental das referências de DANFE',source:'confirmPreviewImport'});
+          rebuildNotesByKey();
         }catch(detailReferenceError){
-          console.error('As notas principais foram mantidas, mas as referências de DANFE não puderam ser publicadas.',detailReferenceError);
+          console.error('As notas principais foram mantidas, mas algumas referências de DANFE ficaram pendentes.',detailReferenceError);
           detailFailures.push({chave:'REFERÊNCIAS',erro:detailReferenceError.message||String(detailReferenceError)});detailErrors++;
-          await reloadConfirmedApplicationState(publishedVersion,publishedRevision,{render:true,resetNotesPage:false,syncStatus:'Notas confirmadas · detalhes pendentes'});
+          setSyncStatus('Notas confirmadas · detalhes pendentes');
         }
       }
     }
@@ -5076,8 +5223,9 @@ async function resumeDanfeDetailsFromLocal(job,local){
     finally{if(payload){delete payload.itens;delete payload.pdfFile;delete payload.textoOriginal;}await new Promise(resolve=>setTimeout(resolve,0));}
   });
   if(changed){
-    const refs=await publishVersionedNotesState({notes,clients,rules,clientLinks,source:'RECOVERY_DANFE_REFERENCES',notesCountBefore:notes.length,keepLocal:false,createJob:true});
-    await reloadConfirmedApplicationState(refs.versionId,refs.stateRevision||refs.prepared?.stateRevision||'',{render:true,resetNotesPage:false,syncStatus:'Notas sincronizadas'});
+    const changedNotes=notes.filter(note=>{const key=onlyDigits(note.chaveAcesso||'');return payloads.some(payload=>onlyDigits(payload?.chaveAcesso||payload?.identificacao?.chaveAcesso||'')===key);}).map(note=>({type:'note-update',entity:'note',entityId:note.id,op:'upsert',data:note,reason:'recuperação de referência DANFE',source:'resumeDanfeDetailsFromLocal'}));
+    await persistIndividualBatch(changedNotes,{type:'danfe-recovery-update',reason:'recuperação incremental das referências DANFE',source:'resumeDanfeDetailsFromLocal'});
+    synchronizeAllViewsAfterStateChange({resetNotesPage:false,syncStatus:'Notas sincronizadas'});
   }
   await updateImportJob(job.jobId,{status:'COMPLETED',completedAt:window.firebaseFns.serverTimestamp(),completedAtMs:Date.now(),danfeSaved:saved,danfePending:failed,danfeErrors:failed,lastError:failed?{stage:'RECUPERAÇÃO_DANFE',message:`${failed} detalhe(s) permaneceram pendentes.`}:''});
   await deleteBulkImportLocal(job.jobId);
@@ -5106,13 +5254,11 @@ async function resumeRecentBulkImportJob(){
 async function initApp(){
   try{
     setSyncStatus('Carregando nuvem...');const cloudLoaded=await loadCloudState();
-    if(!cloudLoaded&&!cloudLoadHadError){
-      notes=[];clients=[];rules=rules||{keywords:['LEILÃO','REMESSA','RETORNO','BONIFICAÇÃO','BONIFIC','DOAÇÃO','BRINDES','TRANSFERÊNCIA','SAÍDA COM DIFERIMENTO'],sameDoc:true,sameName:true};clientLinks={docs:{},names:{}};
-      await saveCloudState({renderAfterSave:false});
-    }
+    if(!cloudLoaded&&!cloudLoadHadError){notes=[];clients=[];rules=rules||{keywords:['LEILÃO','REMESSA','RETORNO','BONIFICAÇÃO','BONIFIC','DOAÇÃO','BRINDES','TRANSFERÊNCIA','SAÍDA COM DIFERIMENTO'],sameDoc:true,sameName:true};clientLinks={docs:{},names:{}};currentStateRevision='inline_legacy';}
     repairClientsAndLinks({silent:true,save:false,render:false});migrateRenatoNotes({silent:true,save:false,render:false});validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
     setupAutoFilters();notesPage=1;notesPageSize=DEFAULT_PAGE_SIZE;const initialPageSize=document.getElementById('notesPageSize');if(initialPageSize)initialPageSize.value=String(DEFAULT_PAGE_SIZE);
-    synchronizeAllViewsAfterStateChange({resetNotesPage:true,syncStatus:'Sincronizado'});switchView('notas');startCloudListener();runRenatoReferenceSelfTest();setSyncStatus('Sincronizado');
+    synchronizeAllViewsAfterStateChange({resetNotesPage:true,syncStatus:firestoreQuotaBlocked?'Cota atingida · somente leitura':'Sincronizado'});switchView('notas');startCloudListener();runRenatoReferenceSelfTest();
+    if(!firestoreQuotaBlocked)setSyncStatus('Sincronizado');
   }catch(error){console.error('Erro no initApp:',error);setSyncStatus('Erro ao carregar');cloudToast('Erro ao carregar dados da nuvem.');}
 }
 
@@ -5124,6 +5270,12 @@ function bootApp(){
     initApp();
   }
 }
+
+
+window.addEventListener('beforeunload',event=>{
+  if(!hasUnsyncedChanges&&!firestoreQuotaBlocked)return;
+  event.preventDefault();event.returnValue='Existem alterações ainda não sincronizadas. Baixe um backup antes de fechar.';
+});
 
 document.addEventListener('DOMContentLoaded', bootApp);
 </script>
