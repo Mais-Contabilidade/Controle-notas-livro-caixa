@@ -205,6 +205,21 @@ table.data-table tbody tr:hover{background:#fafbfb;}
 .confirm-box .msg{font-size:12.5px;color:var(--ink);line-height:1.45;}
 .confirm-box .warn{font-size:11.5px;color:var(--orange);margin-top:6px;}
 
+.bulk-import-progress{display:none;border:1px solid var(--border);border-radius:var(--radius);background:#fbfcfc;padding:12px 14px;margin:0 0 12px;}
+.bulk-import-progress.show{display:block;}
+.bulk-progress-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;}
+.bulk-progress-title{font-size:12px;font-weight:700;color:var(--ink);}
+.bulk-progress-elapsed{font-family:var(--mono);font-size:11px;color:var(--ink-soft);}
+.bulk-progress-track{height:7px;background:#e8eaed;border-radius:999px;overflow:hidden;margin-bottom:10px;}
+.bulk-progress-bar{height:100%;width:0;background:var(--green);transition:width .2s ease;}
+.bulk-progress-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
+.bulk-progress-cell{border:1px solid #edf0f2;border-radius:5px;padding:7px 8px;background:#fff;min-width:0;}
+.bulk-progress-cell .k{font-size:9.5px;text-transform:uppercase;color:var(--ink-faint);font-weight:700;letter-spacing:.2px;}
+.bulk-progress-cell .v{font-size:11.5px;color:var(--ink);font-weight:600;margin-top:2px;overflow-wrap:anywhere;}
+.bulk-progress-message{font-size:11px;color:var(--ink-soft);margin-top:8px;line-height:1.4;white-space:pre-wrap;}
+.bulk-progress-message.error{color:#b1382b;font-weight:600;}
+@media (max-width:700px){.bulk-progress-grid{grid-template-columns:1fr 1fr;}}
+
 /* Rules */
 .rules-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;max-width:640px;margin-bottom:14px;}
 .toggle-row{display:flex;align-items:center;justify-content:space-between;padding:11px 0;border-bottom:1px solid #f0f1f3;}
@@ -493,6 +508,7 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
   .danfe-products-wrap{overflow-x:auto;}
 }
 </style>
+<!-- Atualização: importação em rascunho isolado, blocos revisionados em livroCaixa/basePrincipal/notasChunks e confirmação direta do servidor. -->
 </head>
 <body>
 
@@ -651,6 +667,16 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
           </div>
         </div>
 
+        <div class="rules-card" style="margin-top:12px;max-width:900px;">
+          <div class="toggle-row" style="border-bottom:none;">
+            <div>
+              <div class="t">Sincronização com a nuvem</div>
+              <div class="d" id="firestoreDiagnosticResult">Teste real de leitura e gravação no caminho utilizado pelas importações.</div>
+            </div>
+            <button class="btn sm" id="btnFirestoreDiagnostic" type="button" onclick="runFirestoreSynchronizationDiagnostic()">Testar sincronização com a nuvem</button>
+          </div>
+        </div>
+
         <div class="preview-card" id="previewCard" style="display:none;">
           <h3 style="font-size:13.5px;margin-bottom:10px;">Prévia da importação</h3>
           <div class="preview-origin">
@@ -660,6 +686,21 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
               <option value="Emitente">Notas de saída (Emitente)</option>
               <option value="Destinatário">Notas de entrada (Destinatário)</option>
             </select>
+          </div>
+
+          <div class="bulk-import-progress" id="bulkImportProgress" aria-live="polite">
+            <div class="bulk-progress-head">
+              <div class="bulk-progress-title" id="bulkProgressTitle">Preparando importação</div>
+              <div class="bulk-progress-elapsed" id="bulkProgressElapsed">00:00:00</div>
+            </div>
+            <div class="bulk-progress-track"><div class="bulk-progress-bar" id="bulkProgressBar"></div></div>
+            <div class="bulk-progress-grid">
+              <div class="bulk-progress-cell"><div class="k">Etapa atual</div><div class="v" id="bulkProgressStage">—</div></div>
+              <div class="bulk-progress-cell"><div class="k">Progresso</div><div class="v" id="bulkProgressBlock">—</div></div>
+              <div class="bulk-progress-cell"><div class="k">Notas confirmadas</div><div class="v" id="bulkProgressNotes">0 de 0</div></div>
+              <div class="bulk-progress-cell"><div class="k">Tentativa</div><div class="v" id="bulkProgressAttempt">—</div></div>
+            </div>
+            <div class="bulk-progress-message" id="bulkProgressMessage"></div>
           </div>
           <div class="table-toolbar preview-pagination">
             <span class="result-count" id="previewResultCount">0 notas processadas</span>
@@ -785,10 +826,15 @@ window.firebaseReady = new Promise(function(resolve) {
     getFirestore,
     doc,
     getDoc,
+    getDocFromServer,
     setDoc,
+    deleteDoc,
+    waitForPendingWrites,
     serverTimestamp,
     onSnapshot,
-    writeBatch
+    writeBatch,
+    collection,
+    getDocs
   } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-firestore.js";
   import {
     getStorage,
@@ -824,10 +870,15 @@ window.firebaseReady = new Promise(function(resolve) {
   window.firebaseFns = {
     doc,
     getDoc,
+    getDocFromServer,
     setDoc,
+    deleteDoc,
+    waitForPendingWrites,
     serverTimestamp,
     onSnapshot,
-    writeBatch
+    writeBatch,
+    collection,
+    getDocs
   };
   window.firebaseStorage = storage;
   window.firebaseStorageFns = { storageRef, uploadBytes, getDownloadURL };
@@ -920,6 +971,43 @@ let notesPageSize=DEFAULT_PAGE_SIZE;
 let previewPage=1;
 let previewPageSize=DEFAULT_PAGE_SIZE;
 let lastImportAudit=null;
+let importConfirmationInProgress=false;
+let lastCloudSaveError=null;
+let lastCloudPayloadBytes=0;
+let cloudNotesStorageMode='inline';
+let cloudNotesChunkCount=0;
+let cloudListenerLoadToken=0;
+let cloudNotesActiveVersion='';
+let bulkImportInProgress=false;
+let bulkImportDirty=false;
+let queuedCloudSnapshot=null;
+let applyingCloudState=false;
+let currentStateRevision='';
+let currentStateUpdatedAtMs=0;
+let lastApplicationAudit=null;
+let lastConfirmedVersionId='';
+let lastConfirmedRevision='';
+let bulkImportStartedAt=0;
+let bulkImportElapsedTimer=null;
+let bulkImportWatchdogTimer=null;
+let bulkImportWatchdogReject=null;
+let bulkImportLastProgressAt=0;
+let lastFirestoreDiagnostic=null;
+let lastBulkImportContext=null;
+let lastFileProcessingReport={totalFiles:0,processedFiles:0,errors:[]};
+const CLOUD_INLINE_SAFE_BYTES=780000;
+const CLOUD_NOTES_CHUNK_SAFE_BYTES=250000;
+const BULK_IMPORT_MAX_NOTES_PER_CHUNK=40;
+const BULK_IMPORT_MAX_BYTES_PER_CHUNK=180000;
+const FIREBASE_WRITE_TIMEOUT_MS=30000;
+const FIRESTORE_OPERATION_TIMEOUT=30000;
+const IMPORT_WATCHDOG_TIMEOUT_MS=45000;
+const LOCAL_RECOVERY_TIMEOUT_MS=5000;
+const FIREBASE_MAX_RETRIES=4;
+const FIREBASE_WRITE_CONCURRENCY=2;
+const BULK_IMPORT_JOB_MAX_AGE_MS=24*60*60*1000;
+const BULK_IMPORT_IDB_NAME='LivroCaixaBulkImportV2';
+const BULK_IMPORT_IDB_STORE='jobs';
 
 const RENATO_DOC='07461660870';
 const RENATO_NAME='RENATO JOSE RIBEIRO DOS SANTOS';
@@ -1316,6 +1404,175 @@ function migrateRenatoNotes(options={}){
 function stateSignature(){
   return JSON.stringify({notes,clients,rules,clientLinks});
 }
+function cloudTimestampMillis(value){
+  if(!value) return 0;
+  if(typeof value.toMillis==='function') return value.toMillis();
+  if(typeof value.seconds==='number') return value.seconds*1000+Math.floor((value.nanoseconds||0)/1000000);
+  const parsed=Date.parse(value);return Number.isFinite(parsed)?parsed:0;
+}
+function createStateRevision(){
+  return `${Date.now()}_${Math.random().toString(36).slice(2,10)}`;
+}
+function normalizeClientLinksShape(value){
+  return {
+    docs:value&&value.docs&&typeof value.docs==='object'?{...value.docs}:{},
+    names:value&&value.names&&typeof value.names==='object'?{...value.names}:{}
+  };
+}
+function buildClientNoteStats(list=notes){
+  const stats=new Map();
+  (Array.isArray(list)?list:[]).forEach(note=>{
+    if(!note||!note.clienteId)return;
+    let item=stats.get(note.clienteId);
+    if(!item){item={quantidade:0,valorTotal:0,naoIncluido:0,incluido:0,naoNecessario:0};stats.set(note.clienteId,item);}
+    const value=Number(note.valorTotal)||0;
+    item.quantidade++;item.valorTotal+=value;
+    if(note.status==='Não incluído')item.naoIncluido+=value;
+    else if(note.status==='Incluído')item.incluido+=value;
+    else if(note.status==='Não necessário')item.naoNecessario+=value;
+  });
+  return stats;
+}
+function validateNoteClientRelationships(targetNotes=notes,targetClients=clients,options={}){
+  const list=Array.isArray(targetNotes)?targetNotes:[];
+  const customerList=Array.isArray(targetClients)?targetClients:[];
+  const clientsById=new Map();const clientsByDocument=new Map();const duplicateClientDocuments=[];
+  customerList.forEach(client=>{
+    normalizeClient(client);if(!client.id)client.id=uid();clientsById.set(client.id,client);
+    const doc=validDocKey(client.docKey||client.doc);
+    if(doc){if(clientsByDocument.has(doc)&&clientsByDocument.get(doc).id!==client.id)duplicateClientDocuments.push(doc);else clientsByDocument.set(doc,client);}
+  });
+  const brokenClientIds=[];const relinkedNotes=[];const documentConflicts=[];let unlinkedNotesCount=0;
+  list.forEach((note,index)=>{
+    normalizeNote(note);
+    const expectedParty=note.origem==='Emitente'?getParty(note,'emit'):(note.origem==='Destinatário'?getParty(note,'dest'):null);
+    const expectedDoc=validDocKey(expectedParty&&(expectedParty.docKey||expectedParty.doc));
+    let linked=note.clienteId?clientsById.get(note.clienteId):null;
+    if(note.clienteId&&!linked){brokenClientIds.push({noteId:note.id||'',clienteId:note.clienteId,index});note.clienteId=null;}
+    if(linked&&expectedDoc){
+      const linkedDoc=validDocKey(linked.docKey||linked.doc);
+      if(linkedDoc&&linkedDoc!==expectedDoc){
+        const correct=clientsByDocument.get(expectedDoc)||null;
+        documentConflicts.push({noteId:note.id||'',from:linked.id,to:correct?.id||null,expectedDoc,linkedDoc});
+        note.clienteId=correct?correct.id:null;linked=correct;
+      }
+    }
+    if(!note.clienteId&&expectedDoc){
+      const correct=clientsByDocument.get(expectedDoc);
+      if(correct){note.clienteId=correct.id;linked=correct;relinkedNotes.push(note.id||String(index));}
+    }
+    if(!note.clienteId&&expectedParty){
+      const expectedName=normName(cleanClientName(expectedParty.name||''));
+      if(expectedName){
+        const exact=customerList.find(client=>normName(cleanClientName(client.nome||''))===expectedName);
+        if(exact){note.clienteId=exact.id;linked=exact;relinkedNotes.push(note.id||String(index));}
+      }
+    }
+    if(note.origem==='Emitente')note.tipo='Saída';
+    else if(note.origem==='Destinatário')note.tipo='Entrada';
+    if(!note.clienteId)unlinkedNotesCount++;
+  });
+  const validIds=new Set(customerList.map(client=>client.id));const invalidClientLinks=[];
+  const links=normalizeClientLinksShape(clientLinks);
+  Object.entries(links.docs).forEach(([key,id])=>{if(!validIds.has(id))invalidClientLinks.push({kind:'doc',key,id});});
+  Object.entries(links.names).forEach(([key,id])=>{if(!validIds.has(id))invalidClientLinks.push({kind:'name',key,id});});
+  if(options.rebuildLinks!==false)rebuildClientLinks();
+  return {brokenClientIds,duplicateClientDocuments:Array.from(new Set(duplicateClientDocuments)),invalidClientLinks,relinkedNotes,documentConflicts,unlinkedNotesCount};
+}
+function preserveOrRepairCurrentFilters(){
+  const selector=document.getElementById('f-cliente');
+  if(!selector)return;
+  const selected=selector.value||filters.cliente||'';
+  if(selected&&!clients.some(client=>client.id===selected)){selector.value='';filters.cliente='';}
+}
+function refreshOpenDetailIfNeeded(){
+  if(selectedNoteId&&!notes.some(note=>note.id===selectedNoteId)){selectedNoteId=null;closeDetail();}
+  if(selectedDanfeNoteId&&!notes.some(note=>note.id===selectedDanfeNoteId))closeDanfe();
+}
+function synchronizeAllViewsAfterStateChange(options={}){
+  preserveOrRepairCurrentFilters();
+  if(options.resetNotesPage!==false)notesPage=1;
+  renderNotes();
+  renderClientes();
+  renderRegras();
+  refreshOpenDetailIfNeeded();
+  if(options.syncStatus)setSyncStatus(options.syncStatus);
+}
+function auditApplicationSynchronization(cloudState=null){
+  const clientIds=new Set(clients.map(client=>client.id));
+  const linkedNotesCount=notes.reduce((count,note)=>count+(note.clienteId&&clientIds.has(note.clienteId)?1:0),0);
+  const brokenClientIds=notes.filter(note=>note.clienteId&&!clientIds.has(note.clienteId)).map(note=>({noteId:note.id||'',clienteId:note.clienteId}));
+  const seenDocs=new Map();const duplicateClientDocuments=[];
+  clients.forEach(client=>{const doc=validDocKey(client.docKey||client.doc);if(!doc)return;if(seenDocs.has(doc)&&seenDocs.get(doc)!==client.id)duplicateClientDocuments.push(doc);else seenDocs.set(doc,client.id);});
+  const invalidClientLinks=[];
+  Object.entries(clientLinks.docs||{}).forEach(([key,id])=>{if(!clientIds.has(id))invalidClientLinks.push({kind:'doc',key,id});});
+  Object.entries(clientLinks.names||{}).forEach(([key,id])=>{if(!clientIds.has(id))invalidClientLinks.push({kind:'name',key,id});});
+  const expectedNotes=cloudState&&cloudState.notesCount!==undefined?Number(cloudState.notesCount):notes.length;
+  const expectedClients=cloudState&&cloudState.clientsCount!==undefined?Number(cloudState.clientsCount):clients.length;
+  const report={
+    notesCount:notes.length,clientsCount:clients.length,linkedNotesCount,unlinkedNotesCount:notes.length-linkedNotesCount,
+    brokenClientIds,duplicateClientDocuments:Array.from(new Set(duplicateClientDocuments)),invalidClientLinks,
+    activeVersion:cloudNotesActiveVersion||String(cloudState?.activeNotesVersion||''),stateRevision:currentStateRevision||String(cloudState?.stateRevision||''),
+    expectedNotesCount:expectedNotes,expectedClientsCount:expectedClients
+  };
+  report.ok=report.notesCount===expectedNotes&&report.clientsCount===expectedClients&&!report.brokenClientIds.length&&!report.duplicateClientDocuments.length&&!report.invalidClientLinks.length;
+  lastApplicationAudit=report;return report;
+}
+async function applyApplicationState(cloudState,options={}){
+  const data=cloudState||{};const token=++cloudListenerLoadToken;
+  applyingCloudState=true;
+  try{
+    const loadedNotes=Array.isArray(options.loadedNotes)?options.loadedNotes:await loadNotesFromCloudData(data);
+    if(token!==cloudListenerLoadToken&&options.allowSupersede!==true)throw Object.assign(new Error('Uma atualização mais recente substituiu este carregamento.'),{code:'aborted'});
+    notes=(Array.isArray(loadedNotes)?loadedNotes:[]).map(note=>normalizeNote(note));
+    clients=(Array.isArray(data.clients)?data.clients:[]).map(client=>normalizeClient(client));
+    rules=data.rules?Object.assign({},rules,data.rules):rules;
+    clientLinks=normalizeClientLinksShape(data.clientLinks);
+    currentStateRevision=String(data.stateRevision||options.stateRevision||'');
+    currentStateUpdatedAtMs=cloudTimestampMillis(data.updatedAt)||Number(data.updatedAtMs)||Date.now();
+    if(data.notesStorageMode==='revision-chunks'){
+      cloudNotesStorageMode='revision-chunks';cloudNotesActiveVersion=String(data.activeChunkRevision||'');cloudNotesChunkCount=Number(data.notesChunkCount)||0;
+    }else if(data.notesStorageMode==='versioned-chunks-v2'){
+      cloudNotesStorageMode='versioned-chunks-v2';cloudNotesActiveVersion=String(data.activeNotesVersion||'');cloudNotesChunkCount=Number(data.notesChunkCount)||0;
+    }else if(data.notesStorageMode==='chunks-v1'){
+      cloudNotesStorageMode='chunks-v1';cloudNotesActiveVersion='';cloudNotesChunkCount=Number(data.notesChunkCount)||0;
+    }else{cloudNotesStorageMode='inline';cloudNotesActiveVersion='';cloudNotesChunkCount=0;}
+    dedupeClients();
+    validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
+    const audit=auditApplicationSynchronization(data);
+    if(options.render!==false)synchronizeAllViewsAfterStateChange({resetNotesPage:options.resetNotesPage,syncStatus:audit.ok?(options.syncStatus||'Sincronizado'):'Vínculos pendentes'});
+    return {notes,clients,rules,clientLinks,audit,stateRevision:currentStateRevision,activeVersion:cloudNotesActiveVersion};
+  }finally{applyingCloudState=false;}
+}
+async function reloadConfirmedApplicationState(expectedVersionId='',expectedRevision='',options={}){
+  const snap=await getBaseCloudSnapshot('Recarregamento do estado confirmado');
+  if(!snap.exists())throw Object.assign(new Error('O documento principal não foi encontrado durante a conferência final.'),{code:'not-found'});
+  const data=snap.data()||{};
+  if(expectedVersionId&&activeCloudRevision(data)!==String(expectedVersionId))throw Object.assign(new Error('A revisão ativa é diferente da revisão publicada.'),{code:'data-loss'});
+  if(expectedRevision&&String(data.stateRevision||'')!==String(expectedRevision))throw Object.assign(new Error('A revisão do estado principal é diferente da revisão publicada.'),{code:'data-loss'});
+  const applied=await applyApplicationState(data,{render:options.render!==false,resetNotesPage:options.resetNotesPage,syncStatus:options.syncStatus||'Sincronizado'});
+  const audit=applied.audit;
+  if(!audit.ok){const error=Object.assign(new Error(`Falha de integridade: ${audit.brokenClientIds.length} vínculo(s) quebrado(s), ${audit.duplicateClientDocuments.length} CPF/CNPJ duplicado(s) e ${audit.invalidClientLinks.length} link(s) inválido(s).`),{code:'data-loss',audit});throw error;}
+  lastConfirmedVersionId=activeCloudRevision(data);lastConfirmedRevision=String(data.stateRevision||'');
+  return {...applied,cloudData:data};
+}
+async function reconcileQueuedCloudSnapshot(snapshot){
+  if(!snapshot||!snapshot.exists||!snapshot.exists())return;
+  try{
+    const data=snapshot.data()||{};const queuedRevision=String(data.stateRevision||'');const queuedVersion=activeCloudRevision(data);const queuedUpdated=cloudTimestampMillis(data.updatedAt)||Number(data.updatedAtMs)||0;
+    if((queuedRevision&&queuedRevision===currentStateRevision)||(queuedVersion&&queuedVersion===cloudNotesActiveVersion&&queuedUpdated<=currentStateUpdatedAtMs))return;
+    if(queuedUpdated&&queuedUpdated<currentStateUpdatedAtMs)return;
+    await applyApplicationState(data,{render:true,resetNotesPage:false,syncStatus:'Sincronizado'});
+  }catch(error){console.error('Não foi possível reconciliar o snapshot enfileirado.',error);}
+}
+async function reloadLastConfirmedState(){
+  try{
+    setSyncStatus('Recarregando dados confirmados...');
+    await reloadConfirmedApplicationState(lastConfirmedVersionId||cloudNotesActiveVersion,lastConfirmedRevision||'',{render:true,resetNotesPage:false});
+    closeDetail();toast('Dados confirmados recarregados e abas sincronizadas.');
+  }catch(error){console.error('Falha ao recarregar dados confirmados.',error);toast('Não foi possível recarregar os dados confirmados.');}
+}
+
 
 function normalizeNote(note){
   note=note || {};
@@ -1441,140 +1698,674 @@ async function waitForFirebaseReady(){
 function cloudRef(){
   return window.firebaseFns.doc(window.firebaseDb, 'livroCaixa', 'basePrincipal');
 }
+function cloudNotesChunkRef(index){
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixa','basePrincipal','notasChunks',String(index).padStart(4,'0'));
+}
+function revisionChunkDocId(revision,index){
+  return `${String(revision)}_${String(index).padStart(4,'0')}`;
+}
+function revisionChunkRef(revision,index){
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixa','basePrincipal','notasChunks',revisionChunkDocId(revision,index));
+}
+function synchronizationTestRef(token){
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixa','basePrincipal','notasChunks',`__sync_test_${String(token)}`);
+}
+function activeCloudRevision(data={}){
+  if(data.notesStorageMode==='revision-chunks') return String(data.activeChunkRevision||'');
+  if(data.notesStorageMode==='versioned-chunks-v2') return String(data.activeNotesVersion||'');
+  return '';
+}
+function notesVersionRef(versionId){
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixaNotesVersions',versionId);
+}
+function notesVersionChunkRef(versionId,index){
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixaNotesVersions',versionId,'chunks',String(index).padStart(4,'0'));
+}
+function importJobRef(jobId){
+  return window.firebaseFns.doc(window.firebaseDb,'livroCaixaImportJobs',jobId);
+}
+function importJobsCollection(){
+  return window.firebaseFns.collection(window.firebaseDb,'livroCaixaImportJobs');
+}
 function cleanForCloud(value){
   return JSON.parse(JSON.stringify(value ?? null));
 }
+function estimateJsonBytes(value){
+  try{
+    const json=JSON.stringify(value ?? null);
+    return new Blob([json]).size;
+  }catch(error){
+    return 0;
+  }
+}
+function canonicalizeForChecksum(value){
+  if(Array.isArray(value)) return value.map(canonicalizeForChecksum);
+  if(value && typeof value==='object'){
+    const out={};
+    Object.keys(value).sort().forEach(key=>{
+      const item=value[key];
+      if(item!==undefined) out[key]=canonicalizeForChecksum(item);
+    });
+    return out;
+  }
+  return value;
+}
+function canonicalJson(value){ return JSON.stringify(canonicalizeForChecksum(value)); }
+async function sha256Hex(value){
+  const text=typeof value==='string'?value:canonicalJson(value);
+  if(window.crypto && window.crypto.subtle && typeof TextEncoder!=='undefined'){
+    const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest)).map(byte=>byte.toString(16).padStart(2,'0')).join('');
+  }
+  let hash=2166136261;
+  for(let i=0;i<text.length;i++){ hash^=text.charCodeAt(i); hash=Math.imul(hash,16777619); }
+  return ('00000000'+(hash>>>0).toString(16)).slice(-8).repeat(8);
+}
+function makeCloudId(prefix){
+  const stamp=new Date().toISOString().replace(/[-:.TZ]/g,'').slice(0,14);
+  const random=Math.random().toString(36).slice(2,10);
+  return `${prefix}_${stamp}_${random}`;
+}
+function normalizedFirebaseCode(error){
+  return String(error?.code||'').replace(/^firestore\//,'').replace(/^storage\//,'');
+}
+function isFatalFirestoreError(error){
+  return ['permission-denied','unauthenticated','invalid-argument'].includes(normalizedFirebaseCode(error));
+}
+function attachFirestoreContext(error,context={}){
+  const target=error instanceof Error?error:new Error(String(error||'Falha no Firestore.'));
+  if(context.stage)target.firestoreStage=context.stage;
+  if(context.path)target.firestorePath=context.path;
+  if(context.block!==undefined)target.bulkBlock=context.block;
+  if(context.confirmed!==undefined)target.confirmedNotes=context.confirmed;
+  return target;
+}
+function firestoreErrorMessage(error){
+  const code=normalizedFirebaseCode(error);
+  if(code==='permission-denied')return 'A GRAVAÇÃO FOI BLOQUEADA PELAS REGRAS DO FIRESTORE.';
+  if(code==='unauthenticated')return 'O FIRESTORE EXIGIU AUTENTICAÇÃO PARA ESTA GRAVAÇÃO.';
+  if(code==='invalid-argument')return 'O FIRESTORE REJEITOU OS DADOS ENVIADOS.';
+  return error?.message||'O Firestore não confirmou a operação.';
+}
+function withTimeout(promise,milliseconds=FIREBASE_WRITE_TIMEOUT_MS,label='Operação Firebase'){
+  let timer=null;
+  return new Promise((resolve,reject)=>{
+    timer=setTimeout(()=>{
+      const error=new Error(`${label} não respondeu em ${Math.round(milliseconds/1000)} segundos.`);
+      error.code='local-timeout';
+      error.operationLabel=label;
+      reject(error);
+    },milliseconds);
+    Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value);},error=>{clearTimeout(timer);reject(error);});
+  });
+}
+function isRetryableFirebaseError(error){
+  const code=normalizedFirebaseCode(error);
+  return ['unavailable','deadline-exceeded','aborted','internal','network-request-failed','local-timeout'].includes(code);
+}
+async function retryFirebaseOperation(operation,options={}){
+  const maxAttempts=Math.max(1,Number(options.maxAttempts)||FIREBASE_MAX_RETRIES);
+  const label=options.label||'Operação Firebase';
+  let lastError=null;
+  for(let attempt=1;attempt<=maxAttempts;attempt++){
+    try{
+      if(options.onAttempt) options.onAttempt(attempt,maxAttempts);
+      return await operation(attempt);
+    }catch(error){
+      lastError=error;
+      error.bulkAttempt=attempt;
+      error.bulkMaxAttempts=maxAttempts;
+      error.bulkLabel=label;
+      if(!isRetryableFirebaseError(error) || attempt>=maxAttempts) throw error;
+      const delay=Math.min(8000,1000*Math.pow(2,attempt-1));
+      if(options.onRetry) options.onRetry(error,attempt+1,maxAttempts,delay);
+      await new Promise(resolve=>setTimeout(resolve,delay));
+    }
+  }
+  throw lastError||new Error(`${label} falhou.`);
+}
+function splitNotesIntoCloudChunks(list,maxBytes=CLOUD_NOTES_CHUNK_SAFE_BYTES){
+  const chunks=[];let current=[];let currentBytes=20;
+  (Array.isArray(list)?list:[]).forEach(note=>{
+    const clean=cleanForCloud(note);const noteBytes=estimateJsonBytes(clean)+2;
+    if(current.length && currentBytes+noteBytes>maxBytes){chunks.push(current);current=[];currentBytes=20;}
+    current.push(clean);currentBytes+=noteBytes;
+  });
+  if(current.length) chunks.push(current);
+  return chunks;
+}
+async function saveNotesInCloudChunks(chunks){
+  const safeChunks=Array.isArray(chunks)?chunks:[];
+  for(let start=0;start<safeChunks.length;start+=300){
+    const batch=window.firebaseFns.writeBatch(window.firebaseDb);
+    safeChunks.slice(start,start+300).forEach((chunk,offset)=>{
+      const index=start+offset;
+      batch.set(cloudNotesChunkRef(index),{index,notes:chunk,count:chunk.length,updatedAt:window.firebaseFns.serverTimestamp()});
+    });
+    await withTimeout(batch.commit(),FIREBASE_WRITE_TIMEOUT_MS,`Gravação dos blocos antigos ${start+1}`);
+  }
+  return safeChunks.length;
+}
+function splitNotesIntoVersionedChunks(list){
+  const chunks=[];let current=[];
+  const flush=()=>{if(current.length){chunks.push(current);current=[];}};
+  (Array.isArray(list)?list:[]).forEach(note=>{
+    const clean=cleanForCloud(note);
+    const singleBytes=estimateJsonBytes({notes:[clean]});
+    if(singleBytes>BULK_IMPORT_MAX_BYTES_PER_CHUNK){
+      const error=new Error(`A nota ${clean.id||clean.notaNumero||'sem identificação'} excede o tamanho seguro de um bloco.`);
+      error.code='invalid-argument';throw error;
+    }
+    const candidate=current.concat([clean]);
+    if(current.length && (candidate.length>BULK_IMPORT_MAX_NOTES_PER_CHUNK || estimateJsonBytes({notes:candidate})>BULK_IMPORT_MAX_BYTES_PER_CHUNK)) flush();
+    current.push(clean);
+  });
+  flush();return chunks;
+}
+async function prepareVersionedNotesPayload(options={}){
+  const sourceNotes=cleanForCloud(Array.isArray(options.notes)?options.notes:notes);
+  const rawChunks=splitNotesIntoVersionedChunks(sourceNotes);
+  const chunks=[];
+  for(let index=0;index<rawChunks.length;index++){
+    const chunkNotes=rawChunks[index];
+    chunks.push({index,notes:chunkNotes,count:chunkNotes.length,bytes:estimateJsonBytes({notes:chunkNotes}),checksum:await sha256Hex(chunkNotes)});
+    if(index%4===3)await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  const checksumGeral=await sha256Hex(chunks.map(chunk=>({index:chunk.index,count:chunk.count,checksum:chunk.checksum})));
+  const idsChecksum=await sha256Hex(sourceNotes.map(note=>String(note.id||'')).sort());
+  return {
+    jobId:options.jobId||makeCloudId('job'),versionId:options.versionId||makeCloudId('notes'),stateRevision:options.stateRevision||createStateRevision(),source:options.source||'SAVE_STATE',
+    notesCount:sourceNotes.length,chunkCount:chunks.length,checksumGeral,idsChecksum,chunks,
+    clients:cleanForCloud(options.clients||clients),rules:cleanForCloud(options.rules||rules),clientLinks:cleanForCloud(options.clientLinks||clientLinks),
+    danfePayloads:Array.isArray(options.danfePayloads)?options.danfePayloads.map(payload=>{const copy={...payload};delete copy.pdfFile;delete copy.pdfOriginalPendente;return copy;}):[],
+    createdAtMs:Date.now(),activeVersionBefore:options.activeVersionBefore||''
+  };
+}
+function openBulkImportDb(){
+  return new Promise((resolve,reject)=>{
+    if(!window.indexedDB){reject(new Error('IndexedDB indisponível.'));return;}
+    const request=window.indexedDB.open(BULK_IMPORT_IDB_NAME,1);
+    request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains(BULK_IMPORT_IDB_STORE)) db.createObjectStore(BULK_IMPORT_IDB_STORE,{keyPath:'jobId'});};
+    request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error||new Error('Falha ao abrir o armazenamento temporário.'));
+  });
+}
+async function putBulkImportLocal(payload){
+  try{const db=await openBulkImportDb();await new Promise((resolve,reject)=>{const tx=db.transaction(BULK_IMPORT_IDB_STORE,'readwrite');tx.objectStore(BULK_IMPORT_IDB_STORE).put(payload);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();return true;}catch(error){console.warn('Não foi possível criar o ponto local de retomada.',error);return false;}
+}
+async function getBulkImportLocal(jobId){
+  try{const db=await openBulkImportDb();const value=await new Promise((resolve,reject)=>{const tx=db.transaction(BULK_IMPORT_IDB_STORE,'readonly');const req=tx.objectStore(BULK_IMPORT_IDB_STORE).get(jobId);req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error);});db.close();return value;}catch(error){console.warn('Não foi possível ler o ponto local de retomada.',error);return null;}
+}
+async function deleteBulkImportLocal(jobId){
+  try{const db=await openBulkImportDb();await new Promise((resolve,reject)=>{const tx=db.transaction(BULK_IMPORT_IDB_STORE,'readwrite');tx.objectStore(BULK_IMPORT_IDB_STORE).delete(jobId);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();}catch(error){console.warn('Não foi possível limpar o ponto local de retomada.',error);}
+}
+async function updateImportJob(jobId,patch,options={}){
+  // Compatibilidade: os processos de importação não dependem mais da coleção externa livroCaixaImportJobs.
+  return {skipped:true,jobId:jobId||'',patch:patch||null};
+}
+async function getBaseCloudSnapshot(label='Leitura da base principal'){
+  const path='livroCaixa/basePrincipal';
+  try{
+    return await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(cloudRef()),FIRESTORE_OPERATION_TIMEOUT,label),{label});
+  }catch(error){throw attachFirestoreContext(error,{stage:label,path});}
+}
+
+function createChunkRevision(){
+  const now=new Date();
+  const date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('');
+  const time=[String(now.getHours()).padStart(2,'0'),String(now.getMinutes()).padStart(2,'0'),String(now.getSeconds()).padStart(2,'0')].join('');
+  return `rev_${date}_${time}_${Math.random().toString(36).slice(2,6)}`;
+}
+function cloneStateValue(value){
+  if(typeof structuredClone==='function'){
+    try{return structuredClone(value);}catch(error){console.warn('structuredClone indisponível para parte do estado; usando cópia JSON.',error);}
+  }
+  return cleanForCloud(value);
+}
+function createImportDraftFromCurrentState(){
+  return {
+    notes:cloneStateValue(notes),
+    clients:cloneStateValue(clients),
+    clientLinks:cloneStateValue(clientLinks),
+    rules:cloneStateValue(rules)
+  };
+}
+function makeImportDraftJobId(){ return makeCloudId('import'); }
+async function waitForFirestoreWrites(label='Confirmação das escritas pendentes'){
+  try{
+    await withTimeout(window.firebaseFns.waitForPendingWrites(window.firebaseDb),FIRESTORE_OPERATION_TIMEOUT,label);
+  }catch(error){throw attachFirestoreContext(error,{stage:label,path:'livroCaixa/basePrincipal'});}
+}
+async function testFirestoreImportAccess(options={}){
+  const ok=await waitForFirebaseReady();
+  if(!ok)throw attachFirestoreContext(Object.assign(new Error('Firebase não inicializado.'),{code:'unavailable'}),{stage:'Inicialização do Firebase',path:'livroCaixa/basePrincipal'});
+  if(typeof navigator!=='undefined' && navigator.onLine===false)throw attachFirestoreContext(Object.assign(new Error('O navegador está sem conexão com a internet.'),{code:'unavailable'}),{stage:'Teste de conexão',path:'livroCaixa/basePrincipal'});
+  const token=`${Date.now()}_${Math.random().toString(36).slice(2,8)}`;
+  const ref=synchronizationTestRef(token);
+  const path=`livroCaixa/basePrincipal/notasChunks/__sync_test_${token}`;
+  const payload={kind:'firestore-import-access-test',token,value:'OK',createdAt:window.firebaseFns.serverTimestamp(),createdAtMs:Date.now()};
+  let created=false;
+  const progress=patch=>{if(options.onProgress)options.onProgress(patch);};
+  try{
+    progress({stage:'Testando leitura da base',path:'livroCaixa/basePrincipal'});
+    await getBaseCloudSnapshot('Teste de leitura da base principal');
+    progress({stage:'Testando gravação no Firestore',path});
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(ref,payload),FIRESTORE_OPERATION_TIMEOUT,'Gravação do documento de teste'),{label:'Gravação do documento de teste'});
+    created=true;
+    await waitForFirestoreWrites('Confirmação da gravação de teste');
+    progress({stage:'Confirmando leitura direta do servidor',path});
+    const verify=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(ref),FIRESTORE_OPERATION_TIMEOUT,'Leitura do documento de teste pelo servidor'),{label:'Leitura do documento de teste pelo servidor'});
+    if(!verify.exists() || verify.data()?.token!==token || verify.data()?.value!=='OK')throw Object.assign(new Error('O documento de teste não foi confirmado pelo servidor.'),{code:'data-loss'});
+    if(verify.metadata && verify.metadata.fromCache===true)throw Object.assign(new Error('O teste retornou dados do cache, não do servidor.'),{code:'data-loss'});
+    progress({stage:'Excluindo documento de teste',path});
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.deleteDoc(ref),FIRESTORE_OPERATION_TIMEOUT,'Exclusão do documento de teste'),{label:'Exclusão do documento de teste'});
+    created=false;
+    await waitForFirestoreWrites('Confirmação da exclusão do teste');
+    return {ok:true,path,token,baseReadable:true,chunkWriteReadable:true};
+  }catch(error){
+    throw attachFirestoreContext(error,{stage:error.firestoreStage||'Teste de acesso ao Firestore',path:error.firestorePath||path});
+  }finally{
+    if(created){
+      try{await withTimeout(window.firebaseFns.deleteDoc(ref),5000,'Limpeza do documento de teste');}catch(cleanupError){console.warn('Não foi possível remover o documento temporário de diagnóstico.',cleanupError);}
+    }
+  }
+}
+async function prepareRevisionChunks(importDraft,options={}){
+  const cleanNotes=cleanForCloud(Array.isArray(importDraft?.notes)?importDraft.notes:[]);
+  const revision=options.revision||createChunkRevision();
+  const rawChunks=splitNotesIntoVersionedChunks(cleanNotes);
+  const chunks=[];
+  for(let index=0;index<rawChunks.length;index++){
+    const chunkNotes=rawChunks[index];
+    chunks.push({revision,index,count:chunkNotes.length,notes:chunkNotes,bytes:estimateJsonBytes({notes:chunkNotes}),checksum:await sha256Hex(chunkNotes)});
+    if(options.onProgress)options.onProgress({stage:'Criando blocos',block:index+1,totalBlocks:rawChunks.length,confirmed:0,totalNotes:cleanNotes.length,percent:8+Math.round(((index+1)/Math.max(1,rawChunks.length))*7)});
+    if(index%4===3)await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  return {
+    jobId:options.jobId||makeImportDraftJobId(),revision,stateRevision:options.stateRevision||createStateRevision(),source:options.source||'IMPORT',
+    notesCount:cleanNotes.length,chunkCount:chunks.length,notesChecksum:await sha256Hex(cleanNotes),chunks,
+    clients:cleanForCloud(importDraft?.clients||[]),clientLinks:cleanForCloud(importDraft?.clientLinks||{docs:{},names:{}}),rules:cleanForCloud(importDraft?.rules||{}),
+    clientsChecksum:await sha256Hex(importDraft?.clients||[]),clientLinksChecksum:await sha256Hex(importDraft?.clientLinks||{docs:{},names:{}}),rulesChecksum:await sha256Hex(importDraft?.rules||{}),
+    createdAtMs:Date.now(),activeRevisionBefore:options.activeRevisionBefore||''
+  };
+}
+async function readAndVerifyRevisionChunk(revision,expected,options={}){
+  const path=`livroCaixa/basePrincipal/notasChunks/${revisionChunkDocId(revision,expected.index)}`;
+  try{
+    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(revisionChunkRef(revision,expected.index)),FIRESTORE_OPERATION_TIMEOUT,`Conferência do bloco ${expected.index+1}`),{
+      label:`Conferência do bloco ${expected.index+1}`,onAttempt:options.onAttempt,onRetry:options.onRetry
+    });
+    if(!snap.exists())throw Object.assign(new Error(`Bloco ${expected.index+1} não encontrado no servidor.`),{code:'not-found'});
+    if(snap.metadata && snap.metadata.fromCache===true)throw Object.assign(new Error(`Bloco ${expected.index+1} retornou do cache.`),{code:'data-loss'});
+    const data=snap.data()||{};const chunkNotes=Array.isArray(data.notes)?data.notes:[];
+    const checksum=await sha256Hex(chunkNotes);
+    if(String(data.revision||'')!==revision)throw Object.assign(new Error(`Revisão divergente no bloco ${expected.index+1}.`),{code:'data-loss'});
+    if(Number(data.index)!==expected.index || Number(data.count)!==expected.count || chunkNotes.length!==expected.count)throw Object.assign(new Error(`Quantidade divergente no bloco ${expected.index+1}.`),{code:'data-loss'});
+    if(String(data.checksum||'')!==expected.checksum || checksum!==expected.checksum)throw Object.assign(new Error(`Checksum divergente no bloco ${expected.index+1}.`),{code:'data-loss'});
+    return {data,notes:chunkNotes,path};
+  }catch(error){throw attachFirestoreContext(error,{stage:`Conferindo bloco ${expected.index+1} de ${options.totalBlocks||'—'}`,path,block:expected.index+1,confirmed:options.confirmed||0});}
+}
+async function saveRevisionChunk(revision,chunk,options={}){
+  const path=`livroCaixa/basePrincipal/notasChunks/${revisionChunkDocId(revision,chunk.index)}`;
+  const payload={revision,index:chunk.index,count:chunk.count,checksum:chunk.checksum,notes:chunk.notes,updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now()};
+  try{
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(revisionChunkRef(revision,chunk.index),payload),FIRESTORE_OPERATION_TIMEOUT,`Gravação do bloco ${chunk.index+1}`),{
+      label:`Gravação do bloco ${chunk.index+1}`,onAttempt:options.onAttempt,onRetry:options.onRetry
+    });
+    await waitForFirestoreWrites(`Confirmação do bloco ${chunk.index+1}`);
+    return await readAndVerifyRevisionChunk(revision,chunk,options);
+  }catch(error){throw attachFirestoreContext(error,{stage:`Salvando bloco ${chunk.index+1} de ${options.totalBlocks||'—'}`,path,block:chunk.index+1,confirmed:options.confirmed||0});}
+}
+async function loadRevisionChunksFromManifest(data,options={}){
+  const revision=String(data?.activeChunkRevision||options.revision||'');
+  const chunkCount=Math.max(0,Number(data?.notesChunkCount)||0);
+  const expectedCount=Math.max(0,Number(data?.notesCount)||0);
+  if(!revision && chunkCount)throw Object.assign(new Error('A revisão ativa dos blocos não foi informada.'),{code:'data-loss'});
+  const expectedChunks=Array.from({length:chunkCount},(_,index)=>({index,count:-1,checksum:''}));
+  const loaded=new Array(chunkCount);let confirmedNotes=0;
+  await runWithConcurrency(expectedChunks,2,async expected=>{
+    const path=`livroCaixa/basePrincipal/notasChunks/${revisionChunkDocId(revision,expected.index)}`;
+    try{
+      const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(revisionChunkRef(revision,expected.index)),FIRESTORE_OPERATION_TIMEOUT,`Leitura do bloco ${expected.index+1}`),{label:`Leitura do bloco ${expected.index+1}`});
+      if(!snap.exists())throw Object.assign(new Error(`Bloco ${expected.index+1} da revisão ativa não encontrado.`),{code:'not-found'});
+      if(snap.metadata && snap.metadata.fromCache===true)throw Object.assign(new Error(`Bloco ${expected.index+1} retornou do cache.`),{code:'data-loss'});
+      const chunk=snap.data()||{};const chunkNotes=Array.isArray(chunk.notes)?chunk.notes:[];const checksum=await sha256Hex(chunkNotes);
+      if(String(chunk.revision||'')!==revision || Number(chunk.index)!==expected.index || Number(chunk.count)!==chunkNotes.length || (chunk.checksum&&chunk.checksum!==checksum))throw Object.assign(new Error(`Falha de integridade no bloco ${expected.index+1}.`),{code:'data-loss'});
+      loaded[expected.index]=chunkNotes;confirmedNotes+=chunkNotes.length;
+      if(options.onProgress)options.onProgress({stage:'Recarregando a base',block:expected.index+1,totalBlocks:chunkCount,confirmed:confirmedNotes,totalNotes:expectedCount,percent:91+Math.round((confirmedNotes/Math.max(1,expectedCount))*6)});
+    }catch(error){throw attachFirestoreContext(error,{stage:`Recarregando bloco ${expected.index+1} de ${chunkCount}`,path,block:expected.index+1,confirmed:confirmedNotes});}
+  });
+  const notesLoaded=loaded.flat();
+  if(notesLoaded.length!==expectedCount)throw Object.assign(new Error(`A revisão ativa possui ${notesLoaded.length} notas, mas o manifesto informa ${expectedCount}.`),{code:'data-loss'});
+  const checksum=await sha256Hex(notesLoaded);
+  if(data?.notesChecksum && checksum!==String(data.notesChecksum))throw Object.assign(new Error('O checksum total das notas não confere.'),{code:'data-loss'});
+  return {notes:notesLoaded,revision,chunkCount,notesChecksum:checksum};
+}
+async function saveImportDraftToFirestore(importDraft,options={}){
+  const setProgress=patch=>{if(options.onProgress)options.onProgress(patch);};
+  let prepared=null;let activeRevisionBefore='';let confirmedNotes=0;
+  setProgress({stage:'Testando acesso ao Firestore',blockText:'Leitura e gravação reais',confirmed:0,totalNotes:importDraft?.notes?.length||0,attemptText:'—',percent:2,message:'A base anterior continuará ativa durante todo o teste.'});
+  await testFirestoreImportAccess({onProgress:patch=>setProgress({...patch,percent:3})});
+  const baseBefore=await getBaseCloudSnapshot('Leitura da revisão ativa anterior');
+  const baseBeforeData=baseBefore.exists()?baseBefore.data()||{}:{};
+  activeRevisionBefore=activeCloudRevision(baseBeforeData);
+  setProgress({stage:'Criando blocos',blockText:'Preparando revisão',confirmed:0,totalNotes:importDraft?.notes?.length||0,percent:7,message:'Dividindo a base em até 40 notas e 180 KB por bloco.'});
+  prepared=await prepareRevisionChunks(importDraft,{...options,activeRevisionBefore,onProgress:setProgress});
+  try{
+    const localPayload={...prepared,danfePayloads:Array.isArray(options.danfePayloads)?options.danfePayloads.map(payload=>{const copy={...payload};delete copy.pdfFile;delete copy.pdfOriginal;return copy;}):[]};
+    try{
+      const localSaved=await withTimeout(putBulkImportLocal(localPayload),LOCAL_RECOVERY_TIMEOUT_MS,'Criação do ponto de recuperação');
+      if(!localSaved)console.warn('Ponto de recuperação local indisponível. A sincronização continuará.');
+    }catch(error){console.warn('Ponto de recuperação local indisponível. A sincronização continuará.',error);}
+    let confirmedChunks=0;
+    await runWithConcurrency(prepared.chunks,FIREBASE_WRITE_CONCURRENCY,async chunk=>{
+      const confirmedBefore=confirmedNotes;
+      setProgress({stage:`Salvando bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,totalNotes:prepared.notesCount,percent:15+Math.round((confirmedChunks/Math.max(1,prepared.chunkCount))*48),message:`Gravando ${chunk.count} nota(s) no caminho compatível de notasChunks.`});
+      const result=await saveRevisionChunk(prepared.revision,chunk,{totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,onAttempt:(attempt,maxAttempts)=>setProgress({stage:`Salvando bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,totalNotes:prepared.notesCount,attempt,maxAttempts,message:`Tentativa ${attempt} de ${maxAttempts}.`}),onRetry:(error,next,max)=>setProgress({stage:`Salvando bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedBefore,totalNotes:prepared.notesCount,attempt:next,maxAttempts:max,message:error.message})});
+      confirmedChunks++;confirmedNotes+=chunk.count;
+      setProgress({stage:`Conferindo bloco ${chunk.index+1} de ${prepared.chunkCount}`,block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedNotes,totalNotes:prepared.notesCount,percent:20+Math.round((confirmedChunks/Math.max(1,prepared.chunkCount))*55),message:`Bloco ${chunk.index+1} confirmado por leitura direta do servidor.`});
+      return result;
+    });
+    await waitForFirestoreWrites('Confirmação final dos blocos');
+    setProgress({stage:'Publicando a revisão',blockText:prepared.revision,confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:80,message:'Todos os blocos foram conferidos. Publicando o manifesto sem apagar a revisão anterior.'});
+    const manifest={
+      notes:[],clients:prepared.clients,clientsCount:prepared.clients.length,clientLinks:prepared.clientLinks,rules:prepared.rules,stateRevision:prepared.stateRevision,
+      notesStorageMode:'revision-chunks',activeChunkRevision:prepared.revision,activeNotesVersion:'',notesChunkCount:prepared.chunkCount,notesCount:prepared.notesCount,notesChecksum:prepared.notesChecksum,
+      clientsChecksum:prepared.clientsChecksum,clientLinksChecksum:prepared.clientLinksChecksum,rulesChecksum:prepared.rulesChecksum,
+      updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:'html-web-revision-chunks'
+    };
+    try{
+      await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(cloudRef(),manifest,{merge:true}),FIRESTORE_OPERATION_TIMEOUT,'Publicação do manifesto'),{label:'Publicação do manifesto'});
+      await waitForFirestoreWrites('Confirmação do manifesto');
+    }catch(error){throw attachFirestoreContext(error,{stage:'Publicando a revisão',path:'livroCaixa/basePrincipal',confirmed:confirmedNotes});}
+    setProgress({stage:'Confirmando no servidor',blockText:'Manifesto principal',confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:88,message:'Relendo livroCaixa/basePrincipal diretamente do servidor.'});
+    const manifestSnap=await getBaseCloudSnapshot('Leitura final do manifesto');
+    if(!manifestSnap.exists())throw Object.assign(new Error('O manifesto principal não foi encontrado após a publicação.'),{code:'not-found'});
+    if(manifestSnap.metadata && manifestSnap.metadata.fromCache===true)throw Object.assign(new Error('O manifesto final retornou do cache.'),{code:'data-loss'});
+    const confirmedManifest=manifestSnap.data()||{};
+    if(confirmedManifest.notesStorageMode!=='revision-chunks' || String(confirmedManifest.activeChunkRevision||'')!==prepared.revision)throw Object.assign(new Error('O servidor não confirmou a nova revisão ativa.'),{code:'data-loss'});
+    if(String(confirmedManifest.stateRevision||'')!==prepared.stateRevision)throw Object.assign(new Error('O servidor não confirmou a revisão do estado principal.'),{code:'data-loss'});
+    if(Number(confirmedManifest.notesCount)!==prepared.notesCount || Number(confirmedManifest.notesChunkCount)!==prepared.chunkCount)throw Object.assign(new Error('As quantidades do manifesto não conferem.'),{code:'data-loss'});
+    if(String(confirmedManifest.notesChecksum||'')!==prepared.notesChecksum)throw Object.assign(new Error('O checksum do manifesto não confere.'),{code:'data-loss'});
+    if(await sha256Hex(confirmedManifest.clients||[])!==prepared.clientsChecksum)throw Object.assign(new Error('A lista de clientes não foi confirmada pelo servidor.'),{code:'data-loss'});
+    if(await sha256Hex(confirmedManifest.clientLinks||{docs:{},names:{}})!==prepared.clientLinksChecksum)throw Object.assign(new Error('Os vínculos de clientes não foram confirmados pelo servidor.'),{code:'data-loss'});
+    setProgress({stage:'Recarregando a base',blockText:prepared.revision,confirmed:0,totalNotes:prepared.notesCount,percent:91,message:'Recarregando todos os blocos da revisão ativa.'});
+    const loaded=await loadRevisionChunksFromManifest(confirmedManifest,{onProgress:setProgress});
+    if(loaded.notes.length!==prepared.notesCount || loaded.notesChecksum!==prepared.notesChecksum)throw Object.assign(new Error('A leitura final da revisão não confere com a base preparada.'),{code:'data-loss'});
+    if(options.keepLocal!==true)await deleteBulkImportLocal(prepared.jobId);
+    setProgress({stage:'Notas confirmadas no Firestore',block:prepared.chunkCount,totalBlocks:prepared.chunkCount,confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:100,message:'NOTAS CONFIRMADAS NO FIRESTORE.'});
+    return {
+      jobId:prepared.jobId,revision:prepared.revision,versionId:prepared.revision,stateRevision:prepared.stateRevision,prepared,
+      confirmedState:{notes:loaded.notes,clients:confirmedManifest.clients||[],clientLinks:confirmedManifest.clientLinks||{docs:{},names:{}},rules:confirmedManifest.rules||{},manifest:confirmedManifest},
+      activeRevisionBefore
+    };
+  }catch(error){
+    lastBulkImportContext={stage:error.firestoreStage||'SINCRONIZAÇÃO COM O FIRESTORE',path:error.firestorePath||'',block:error.bulkBlock??null,attempt:error.bulkAttempt||null,confirmed:error.confirmedNotes??confirmedNotes,code:normalizedFirebaseCode(error),message:error.message||String(error),activeRevisionBefore};
+    throw error;
+  }
+}
+async function publishVersionedNotesState(options={}){
+  const draft={notes:cleanForCloud(Array.isArray(options.notes)?options.notes:notes),clients:cleanForCloud(options.clients||clients),clientLinks:cleanForCloud(options.clientLinks||clientLinks),rules:cleanForCloud(options.rules||rules)};
+  const result=await saveImportDraftToFirestore(draft,{jobId:options.jobId,source:options.source,keepLocal:options.keepLocal,danfePayloads:options.danfePayloads,onProgress:options.onProgress});
+  return {jobId:result.jobId,versionId:result.revision,revision:result.revision,stateRevision:result.stateRevision,notes:result.confirmedState.notes,prepared:{...result.prepared,checksumGeral:result.prepared.notesChecksum},baseData:result.confirmedState.manifest,confirmedState:result.confirmedState};
+}
+async function runFirestoreSynchronizationDiagnostic(){
+  const button=document.getElementById('btnFirestoreDiagnostic');const resultEl=document.getElementById('firestoreDiagnosticResult');
+  if(button){button.disabled=true;button.textContent='Testando...';}
+  if(resultEl){resultEl.textContent='Testando leitura, gravação, confirmação pelo servidor e exclusão do documento temporário.';resultEl.style.color='';}
+  setSyncStatus('Testando sincronização...');
+  try{
+    const result=await testFirestoreImportAccess();
+    const base=await getBaseCloudSnapshot('Diagnóstico da base atual');const data=base.exists()?base.data()||{}:{};
+    try{await waitForFirestoreWrites('Verificação de escritas pendentes');}catch(error){console.warn(error);}
+    lastFirestoreDiagnostic={ok:true,at:nowISO(),notesCount:Number(data.notesCount)||0,activeRevision:activeCloudRevision(data),storageMode:data.notesStorageMode||'inline',lastError:''};
+    const message=`CONEXÃO COM O FIRESTORE CONFIRMADA. Base: ${lastFirestoreDiagnostic.notesCount} nota(s). Modo: ${lastFirestoreDiagnostic.storageMode}. Revisão ativa: ${lastFirestoreDiagnostic.activeRevision||'—'}.`;
+    if(resultEl){resultEl.textContent=message;resultEl.style.color='var(--green)';}
+    setSyncStatus('Sincronização confirmada');toast('CONEXÃO COM O FIRESTORE CONFIRMADA.');return result;
+  }catch(error){
+    const code=normalizedFirebaseCode(error)||'sem-código';const path=error.firestorePath||'livroCaixa/basePrincipal';const stage=error.firestoreStage||'Diagnóstico';
+    lastFirestoreDiagnostic={ok:false,at:nowISO(),code,path,stage,lastError:error.message||String(error)};
+    const message=`FALHA DE SINCRONIZAÇÃO | Código: ${code} | Caminho: ${path} | Etapa: ${stage} | ${firestoreErrorMessage(error)}`;
+    if(resultEl){resultEl.textContent=message;resultEl.style.color='#b1382b';}
+    setSyncStatus('Falha de sincronização');showImportSaveFailure(message,error);return {ok:false,error};
+  }finally{if(button){button.disabled=false;button.textContent='Testar sincronização com a nuvem';}}
+}
+
+async function verifyVersionChunk(versionId,expected,options={}){
+  const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionChunkRef(versionId,expected.index)),FIREBASE_WRITE_TIMEOUT_MS,`Conferência do bloco ${expected.index+1}`),{
+    label:`Conferência do bloco ${expected.index+1}`,onAttempt:options.onAttempt,onRetry:options.onRetry
+  });
+  if(!snap.exists()) throw Object.assign(new Error(`Bloco ${expected.index+1} não encontrado após a gravação.`),{code:'not-found'});
+  const data=snap.data()||{};
+  if(Number(data.count)!==expected.count) throw Object.assign(new Error(`Quantidade divergente no bloco ${expected.index+1}.`),{code:'data-loss'});
+  if(String(data.checksum||'')!==expected.checksum) throw Object.assign(new Error(`Checksum divergente no bloco ${expected.index+1}.`),{code:'data-loss'});
+  return data;
+}
+async function saveAndVerifyVersionChunk(versionId,chunk,progress={}){
+  try{
+    try{
+      const existing=await verifyVersionChunk(versionId,chunk,progress);
+      if(existing) return {index:chunk.index,resumed:true};
+    }catch(error){
+      if(!['not-found','data-loss'].includes(normalizedFirebaseCode(error)) && !/não encontrado|divergente/i.test(error.message||'')) throw error;
+    }
+    const payload={index:chunk.index,notes:chunk.notes,count:chunk.count,bytes:chunk.bytes,checksum:chunk.checksum,updatedAt:window.firebaseFns.serverTimestamp()};
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(notesVersionChunkRef(versionId,chunk.index),payload),FIREBASE_WRITE_TIMEOUT_MS,`Gravação do bloco ${chunk.index+1}`),{
+      label:`Gravação do bloco ${chunk.index+1}`,onAttempt:progress.onAttempt,onRetry:progress.onRetry
+    });
+    await verifyVersionChunk(versionId,chunk,progress);
+    return {index:chunk.index,resumed:false};
+  }catch(error){error.bulkBlock=chunk.index+1;throw error;}
+}
+async function runWithConcurrency(items,limit,worker){
+  const list=Array.from(items||[]);let cursor=0;const results=new Array(list.length);
+  async function runner(){while(true){const index=cursor++;if(index>=list.length)return;results[index]=await worker(list[index],index);}}
+  await Promise.all(Array.from({length:Math.min(Math.max(1,limit),list.length||1)},runner));
+  return results;
+}
+async function loadVersionedNotesFromVersion(versionId,expectedMeta=null,progressCallback=null){
+  if(!versionId) throw Object.assign(new Error('Versão ativa de notas não informada.'),{code:'invalid-argument'});
+  const versionSnap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionRef(versionId)),FIREBASE_WRITE_TIMEOUT_MS,'Leitura da versão de notas'),{label:'Leitura da versão de notas'});
+  if(!versionSnap.exists()) throw Object.assign(new Error(`Versão ${versionId} não encontrada.`),{code:'not-found'});
+  const version=versionSnap.data()||{};
+  const chunkCount=Math.max(0,Number(expectedMeta?.chunkCount??version.chunkCount)||0);
+  const expectedCount=Math.max(0,Number(expectedMeta?.notesCount??version.notesCount)||0);
+  const chunks=new Array(chunkCount);
+  let verified=0;
+  await runWithConcurrency(Array.from({length:chunkCount},(_,index)=>index),4,async index=>{
+    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(notesVersionChunkRef(versionId,index)),FIREBASE_WRITE_TIMEOUT_MS,`Leitura do bloco ${index+1}`),{label:`Leitura do bloco ${index+1}`});
+    if(!snap.exists()) throw Object.assign(new Error(`Bloco ${index+1} da versão ativa não encontrado.`),{code:'not-found'});
+    const data=snap.data()||{};const chunkNotes=Array.isArray(data.notes)?data.notes:[];
+    const checksum=await sha256Hex(chunkNotes);
+    if(Number(data.count)!==chunkNotes.length || (data.checksum && data.checksum!==checksum)) throw Object.assign(new Error(`Falha de conferência no bloco ${index+1}.`),{code:'data-loss'});
+    chunks[index]={index,count:chunkNotes.length,checksum:checksum,notes:chunkNotes};verified++;
+    if(progressCallback) progressCallback(verified,chunkCount);
+  });
+  const loaded=chunks.flatMap(chunk=>chunk?.notes||[]);
+  if(loaded.length!==expectedCount) throw Object.assign(new Error(`A versão possui ${loaded.length} notas, mas esperava ${expectedCount}.`),{code:'data-loss'});
+  const checksumGeral=await sha256Hex(chunks.map(chunk=>({index:chunk.index,count:chunk.count,checksum:chunk.checksum})));
+  const expectedGeneral=expectedMeta?.checksumGeral||version.checksumGeral||'';
+  if(expectedGeneral && checksumGeral!==expectedGeneral) throw Object.assign(new Error('Checksum geral da versão não confere.'),{code:'data-loss'});
+  const idsChecksum=await sha256Hex(loaded.map(note=>String(note.id||'')).sort());
+  const expectedIds=expectedMeta?.idsChecksum||version.idsChecksum||'';
+  if(expectedIds && idsChecksum!==expectedIds) throw Object.assign(new Error('A lista de identificadores das notas não confere.'),{code:'data-loss'});
+  return {notes:loaded,version};
+}
+async function publishLegacyVersionedNotesState(options={}){
+  const ok=await waitForFirebaseReady();
+  if(!ok)throw Object.assign(new Error('Firebase indisponível.'),{code:'unavailable'});
+  let prepared=options.resumePayload||null;
+  if(!prepared&&options.jobId)prepared=await getBulkImportLocal(options.jobId);
+  if(!prepared){
+    const baseSnap=await getBaseCloudSnapshot('Leitura da versão ativa anterior');
+    const baseData=baseSnap.exists()?baseSnap.data()||{}:{};
+    prepared=await prepareVersionedNotesPayload({...options,activeVersionBefore:baseData.activeNotesVersion||''});
+  }
+  prepared.stateRevision=prepared.stateRevision||createStateRevision();
+  const jobId=prepared.jobId;const versionId=prepared.versionId;const stateRevision=prepared.stateRevision;
+  await putBulkImportLocal(prepared);
+  const setProgress=patch=>{if(options.onProgress)options.onProgress(patch);};
+  const retryUi=(label,index,total)=>(attempt,maxAttempts)=>setProgress({attempt,maxAttempts,message:`Tentativa ${attempt} de ${maxAttempts} — ${label}${total?` ${index+1} de ${total}`:''}`});
+  const retryWait=(label,index,total)=>(error,nextAttempt,maxAttempts)=>setProgress({attempt:nextAttempt,maxAttempts,message:`Nova tentativa agendada — ${label}${total?` ${index+1} de ${total}`:''}. ${error.message||''}`});
+  const jobBase={status:'PREPARING_NOTES',source:prepared.source,totalRows:prepared.notesCount,processedRows:prepared.notesCount,totalChunks:prepared.chunkCount,notesCountBefore:Number(options.notesCountBefore)||0,notesCountAfter:prepared.notesCount,activeVersionBefore:prepared.activeVersionBefore,newVersion:versionId,stateRevision,createdAtMs:prepared.createdAtMs,createdAt:window.firebaseFns.serverTimestamp(),lastError:''};
+  try{
+    await updateImportJob(jobId,jobBase,{skipJob:options.createJob===false});
+    setProgress({stage:'Dividindo base em blocos',blockText:`${prepared.chunkCount} bloco(s)`,confirmed:0,totalNotes:prepared.notesCount,percent:12});
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(notesVersionRef(versionId),{
+      versionId,stateRevision,status:'SAVING_CHUNKS',notesCount:prepared.notesCount,chunkCount:prepared.chunkCount,checksumGeral:prepared.checksumGeral,idsChecksum:prepared.idsChecksum,createdAt:window.firebaseFns.serverTimestamp(),createdAtMs:prepared.createdAtMs,source:prepared.source,importJobId:jobId
+    },{merge:true}),FIREBASE_WRITE_TIMEOUT_MS,'Criação da versão de notas'),{label:'Criação da versão de notas'});
+    await updateImportJob(jobId,{status:'SAVING_CHUNKS',savedChunks:0,verifiedChunks:0,stateRevision},{skipJob:options.createJob===false});
+    let confirmedChunks=0;let confirmedNotes=0;
+    await runWithConcurrency(prepared.chunks,FIREBASE_WRITE_CONCURRENCY,async chunk=>{
+      setProgress({stage:'Salvando blocos de notas',block:chunk.index+1,totalBlocks:prepared.chunkCount,confirmed:confirmedNotes,totalNotes:prepared.notesCount,percent:15+Math.round((confirmedChunks/Math.max(1,prepared.chunkCount))*45)});
+      const result=await saveAndVerifyVersionChunk(versionId,chunk,{onAttempt:retryUi('bloco',chunk.index,prepared.chunkCount),onRetry:retryWait('bloco',chunk.index,prepared.chunkCount)});
+      confirmedChunks++;confirmedNotes+=chunk.count;
+      setProgress({stage:'Conferindo blocos',block:confirmedChunks,totalBlocks:prepared.chunkCount,confirmed:confirmedNotes,totalNotes:prepared.notesCount,attempt:1,maxAttempts:FIREBASE_MAX_RETRIES,percent:15+Math.round((confirmedChunks/Math.max(1,prepared.chunkCount))*55),message:`Bloco ${chunk.index+1} confirmado${result.resumed?' (retomado)':''}.`});
+      await updateImportJob(jobId,{status:'VERIFYING_CHUNKS',savedChunks:confirmedChunks,verifiedChunks:confirmedChunks,processedRows:confirmedNotes,stateRevision},{skipJob:options.createJob===false});
+      await new Promise(resolve=>setTimeout(resolve,0));
+    });
+    setProgress({stage:'Verificando todos os blocos',block:0,totalBlocks:prepared.chunkCount,confirmed:confirmedNotes,totalNotes:prepared.notesCount,percent:72});
+    const loadedBeforePublish=await loadVersionedNotesFromVersion(versionId,prepared,(done,total)=>setProgress({stage:'Verificando todos os blocos',block:done,totalBlocks:total,confirmed:Math.min(prepared.notesCount,Math.round(prepared.notesCount*(done/Math.max(1,total)))),totalNotes:prepared.notesCount,percent:72+Math.round((done/Math.max(1,total))*8)}));
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(notesVersionRef(versionId),{status:'READY',stateRevision,completedAt:window.firebaseFns.serverTimestamp(),completedAtMs:Date.now(),notesCount:prepared.notesCount,chunkCount:prepared.chunkCount,checksumGeral:prepared.checksumGeral,idsChecksum:prepared.idsChecksum},{merge:true}),FIREBASE_WRITE_TIMEOUT_MS,'Finalização da versão de notas'),{label:'Finalização da versão de notas'});
+    await updateImportJob(jobId,{status:'PUBLISHING_VERSION',savedChunks:prepared.chunkCount,verifiedChunks:prepared.chunkCount,stateRevision},{skipJob:options.createJob===false});
+    setProgress({stage:'Publicando nova versão',blockText:versionId,confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:86});
+    const mainPayload={
+      notes:[],clients:prepared.clients,clientsCount:prepared.clients.length,rules:prepared.rules,clientLinks:prepared.clientLinks,stateRevision,
+      notesStorageMode:'versioned-chunks-v2',activeNotesVersion:versionId,notesCount:prepared.notesCount,notesChunkCount:prepared.chunkCount,notesChecksum:prepared.checksumGeral,
+      updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:'html-web-versioned-v2'
+    };
+    await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(cloudRef(),mainPayload,{merge:true}),FIREBASE_WRITE_TIMEOUT_MS,'Publicação da versão ativa'),{label:'Publicação da versão ativa',onAttempt:retryUi('publicação',0,0),onRetry:retryWait('publicação',0,0)});
+    setProgress({stage:'Verificando sincronização',confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:93});
+    const verifyBase=await getBaseCloudSnapshot('Verificação da versão publicada');
+    const verifyData=verifyBase.exists()?verifyBase.data()||{}:{};
+    if(verifyData.notesStorageMode!=='versioned-chunks-v2'||verifyData.activeNotesVersion!==versionId)throw Object.assign(new Error('O documento principal não confirmou a nova versão ativa.'),{code:'data-loss'});
+    if(String(verifyData.stateRevision||'')!==stateRevision)throw Object.assign(new Error('A revisão publicada não foi confirmada no documento principal.'),{code:'data-loss'});
+    if(Number(verifyData.notesCount)!==prepared.notesCount||Number(verifyData.clientsCount)!==prepared.clients.length)throw Object.assign(new Error('As quantidades de notas ou clientes não foram confirmadas.'),{code:'data-loss'});
+    const confirmed=await loadVersionedNotesFromVersion(versionId,prepared);
+    if(String(confirmed.version.stateRevision||'')!==stateRevision)throw Object.assign(new Error('A revisão da versão de notas não confere com o estado principal.'),{code:'data-loss'});
+    if(confirmed.notes.length!==loadedBeforePublish.notes.length)throw Object.assign(new Error('A leitura final retornou quantidade diferente da conferência anterior.'),{code:'data-loss'});
+    cloudNotesStorageMode='versioned-chunks-v2';cloudNotesChunkCount=prepared.chunkCount;cloudNotesActiveVersion=versionId;currentStateRevision=stateRevision;
+    await updateImportJob(jobId,{status:'NOTES_SYNCHRONIZED',savedChunks:prepared.chunkCount,verifiedChunks:prepared.chunkCount,notesCountAfter:prepared.notesCount,stateRevision,completedAtNotes:window.firebaseFns.serverTimestamp(),lastError:''},{skipJob:options.createJob===false});
+    setProgress({stage:'Notas sincronizadas',block:prepared.chunkCount,totalBlocks:prepared.chunkCount,confirmed:prepared.notesCount,totalNotes:prepared.notesCount,percent:100,message:'SINCRONIZAÇÃO VERIFICADA NO FIREBASE.'});
+    if(!options.keepLocal)await deleteBulkImportLocal(jobId);
+    return {jobId,versionId,stateRevision,notes:confirmed.notes,prepared,baseData:verifyData};
+  }catch(error){
+    lastBulkImportContext={stage:options.currentStage||'SALVAMENTO_VERSIONADO',jobId,versionId,block:error.bulkBlock??null,attempt:error.bulkAttempt||null,code:normalizedFirebaseCode(error),message:error.message||String(error)};
+    try{await updateImportJob(jobId,{status:'FAILED',stateRevision,lastError:{stage:lastBulkImportContext.stage,code:lastBulkImportContext.code,message:lastBulkImportContext.message,attempt:lastBulkImportContext.attempt},failedAt:window.firebaseFns.serverTimestamp()},{skipJob:options.createJob===false});}catch(jobError){console.error('Não foi possível registrar a falha do job.',jobError);}
+    throw error;
+  }
+}
+async function loadNotesFromCloudData(data){
+  const mode=data?.notesStorageMode || (Array.isArray(data?.notes)?'inline':'inline');
+  if(mode==='revision-chunks'){
+    const loaded=await loadRevisionChunksFromManifest(data);
+    cloudNotesStorageMode='revision-chunks';cloudNotesChunkCount=loaded.chunkCount;cloudNotesActiveVersion=loaded.revision;
+    return loaded.notes;
+  }
+  if(mode==='versioned-chunks-v2'){
+    const versionId=String(data?.activeNotesVersion||'');
+    const loaded=await loadVersionedNotesFromVersion(versionId,{chunkCount:Number(data?.notesChunkCount)||0,notesCount:Number(data?.notesCount)||0,checksumGeral:data?.notesChecksum||''});
+    cloudNotesStorageMode='versioned-chunks-v2';cloudNotesChunkCount=Number(data?.notesChunkCount)||loaded.version.chunkCount||0;cloudNotesActiveVersion=versionId;
+    return loaded.notes;
+  }
+  if(mode!=='chunks-v1'){
+    cloudNotesStorageMode='inline';cloudNotesChunkCount=0;cloudNotesActiveVersion='';
+    return Array.isArray(data?.notes)?data.notes:[];
+  }
+  const chunkCount=Math.max(0,Number(data?.notesChunkCount)||0);const loaded=[];
+  for(let start=0;start<chunkCount;start+=20){
+    const indexes=Array.from({length:Math.min(20,chunkCount-start)},(_,i)=>start+i);
+    const snaps=await Promise.all(indexes.map(index=>retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDocFromServer(cloudNotesChunkRef(index)),FIRESTORE_OPERATION_TIMEOUT,`Leitura do bloco antigo ${index+1}`),{label:`Leitura do bloco antigo ${index+1}`})));
+    snaps.forEach((snap,offset)=>{if(!snap.exists()) throw new Error(`Bloco de notas ${indexes[offset]} não encontrado no Firebase.`);const chunk=snap.data()||{};if(Array.isArray(chunk.notes)) loaded.push(...chunk.notes);});
+  }
+  cloudNotesStorageMode='chunks-v1';cloudNotesChunkCount=chunkCount;cloudNotesActiveVersion='';return loaded;
+}
 function saveState(){
+  if(bulkImportInProgress){bulkImportDirty=true;return;}
+  if(applyingCloudState)return;
   scheduleCloudSave();
 }
 function scheduleCloudSave(){
+  if(bulkImportInProgress){bulkImportDirty=true;return;}
+  if(applyingCloudState)return;
   clearTimeout(window._cloudSaveTimer);
-  window._cloudSaveTimer=setTimeout(()=>{
-    saveCloudState();
-  },600);
+  window._cloudSaveTimer=setTimeout(()=>{saveCloudState();},600);
 }
-async function saveCloudState(){
+function cloudPayloadForSave(){
+  return {notes:cleanForCloud(notes),clients:cleanForCloud(clients),rules:cleanForCloud(rules),clientLinks:cleanForCloud(clientLinks)};
+}
+function describeCloudSaveError(error){
+  const code=normalizedFirebaseCode(error);const message=(error&&error.message)?String(error.message):'';const sizeKB=lastCloudPayloadBytes?Math.ceil(lastCloudPayloadBytes/1024):0;
+  if(code==='permission-denied') return `A GRAVAÇÃO FOI BLOQUEADA PELAS REGRAS DO FIRESTORE.${error?.firestorePath?` Caminho bloqueado: ${error.firestorePath}`:''}`;
+  if(code==='unauthenticated') return 'O Firebase recusou a gravação porque a sessão não está autenticada.';
+  if(code==='local-timeout') return message||'O Firebase não respondeu dentro do tempo limite.';
+  if(['unavailable','deadline-exceeded','network-request-failed'].includes(code)) return 'A conexão com o Firebase ficou indisponível durante a gravação.';
+  if(code==='resource-exhausted'||/maximum size|too large|exceeds.*size|1\s*MiB|1048576/i.test(message)) return `A base ultrapassou o limite de tamanho${sizeKB?` (aproximadamente ${sizeKB} KB)`:''}.`;
+  if(code==='invalid-argument') return `O Firebase rejeitou algum dado da importação${message?`: ${message}`:'.'}`;
+  return message||'O Firebase não confirmou a gravação da base.';
+}
+async function saveCloudState(options={}){
+  clearTimeout(window._cloudSaveTimer);lastCloudSaveError=null;
+  if(applyingCloudState&&!options.allowDuringApply)return true;
+  if(bulkImportInProgress&&!options.allowDuringBulk){bulkImportDirty=true;return true;}
+  let ownsGuard=false;
   try{
-    const ok=await waitForFirebaseReady();
-
-    if(!ok){
-      setSyncStatus('Erro de conexão');
-      cloudToast('Não foi possível conectar à nuvem.');
-      return false;
-    }
-
-    setSyncStatus('Salvando...');
-
-    const ref=cloudRef();
-
-    await window.firebaseFns.setDoc(ref,{
-      notes:cleanForCloud(notes),
-      clients:cleanForCloud(clients),
-      rules:cleanForCloud(rules),
-      clientLinks:cleanForCloud(clientLinks),
-      updatedAt:window.firebaseFns.serverTimestamp(),
-      updatedBy:'html-web'
-    },{merge:true});
-
-    setSyncStatus('Sincronizado');
-    return true;
-
-  }catch(error){
-    console.error('Erro ao salvar no Firebase:', error);
-    if(error && error.code==='permission-denied'){
-      setSyncStatus('Permissão negada');
-      cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');
+    const ok=await waitForFirebaseReady();if(!ok)throw Object.assign(new Error('Firebase indisponível.'),{code:'unavailable'});
+    dedupeClients();validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
+    const payload=cloudPayloadForSave();lastCloudPayloadBytes=estimateJsonBytes(payload);
+    const useVersioned=options.forceVersioned||cloudNotesStorageMode==='revision-chunks'||cloudNotesStorageMode==='versioned-chunks-v2'||payload.notes.length>=200||lastCloudPayloadBytes>CLOUD_INLINE_SAFE_BYTES;
+    if(useVersioned){
+      if(!bulkImportInProgress){bulkImportInProgress=true;ownsGuard=true;queuedCloudSnapshot=null;}
+      setSyncStatus('Salvando versão de notas...');
+      const result=await publishVersionedNotesState({notes:payload.notes,clients:payload.clients,rules:payload.rules,clientLinks:payload.clientLinks,source:options.source||'SAVE_STATE',notesCountBefore:notes.length,createJob:options.createJob!==false,keepLocal:false,onProgress:options.onProgress});
+      await reloadConfirmedApplicationState(result.versionId,result.stateRevision,{render:options.renderAfterSave!==false,resetNotesPage:false,syncStatus:'Sincronizado'});
     }else{
-      setSyncStatus('Erro ao sincronizar');
-      cloudToast('Erro ao salvar na nuvem.');
+      setSyncStatus('Salvando...');const stateRevision=createStateRevision();const notesChecksum=await sha256Hex(payload.notes);
+      await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(cloudRef(),{
+        notes:payload.notes,clients:payload.clients,clientsCount:payload.clients.length,rules:payload.rules,clientLinks:payload.clientLinks,stateRevision,
+        notesCount:payload.notes.length,notesChecksum,notesStorageMode:'inline',notesChunkCount:0,activeNotesVersion:'',activeChunkRevision:'',updatedAt:window.firebaseFns.serverTimestamp(),updatedAtMs:Date.now(),updatedBy:'html-web'
+      },{merge:true}),FIRESTORE_OPERATION_TIMEOUT,'Gravação da base principal'),{label:'Gravação da base principal'});
+      await waitForFirestoreWrites('Confirmação da base principal');
+      await reloadConfirmedApplicationState('',stateRevision,{render:options.renderAfterSave!==false,resetNotesPage:false,syncStatus:'Sincronizado'});
     }
-    return false;
-  }
+    setSyncStatus('Sincronizado');lastCloudSaveError=null;return true;
+  }catch(error){
+    lastCloudSaveError=error||new Error('Falha desconhecida ao salvar.');
+    console.error('Erro ao salvar no Firebase:',error,{payloadBytes:lastCloudPayloadBytes,notesCount:notes.length,clientsCount:clients.length,notesStorageMode:cloudNotesStorageMode});
+    const code=normalizedFirebaseCode(error);if(code==='permission-denied')setSyncStatus('Permissão negada');else if(code==='local-timeout')setSyncStatus('Tempo excedido');else if(code==='resource-exhausted')setSyncStatus('Base muito grande');else setSyncStatus('Erro ao sincronizar');
+    cloudToast(describeCloudSaveError(error));return false;
+  }finally{if(ownsGuard)finishBulkImportGuard({expectedVersionId:cloudNotesActiveVersion,expectedRevision:currentStateRevision});}
 }
 async function loadCloudState(){
   try{
-    cloudLoadHadError=false;
-
-    const ok=await waitForFirebaseReady();
-
-    if(!ok){
-      cloudLoadHadError=true;
-      setSyncStatus('Erro de conexão');
-      return false;
-    }
-
-    setSyncStatus('Carregando nuvem...');
-
-    const snap=await window.firebaseFns.getDoc(cloudRef());
-
-    if(!snap.exists()){
-      setSyncStatus('Criando base...');
-      return false;
-    }
-
-    const data=snap.data() || {};
-
-    notes=Array.isArray(data.notes) ? data.notes.map(normalizeNote) : [];
-    clients=Array.isArray(data.clients) ? data.clients.map(normalizeClient) : [];
-    rules=data.rules ? Object.assign(rules, data.rules) : rules;
-    clientLinks=data.clientLinks ? Object.assign({docs:{},names:{}}, data.clientLinks) : {docs:{},names:{}};
-
-    setSyncStatus('Sincronizado');
-    return true;
-
+    cloudLoadHadError=false;const ok=await waitForFirebaseReady();
+    if(!ok){cloudLoadHadError=true;setSyncStatus('Erro de conexão');return false;}
+    setSyncStatus('Carregando nuvem...');const snap=await getBaseCloudSnapshot('Carregamento da base principal');
+    if(!snap.exists()){setSyncStatus('Criando base...');return false;}
+    await applyApplicationState(snap.data()||{},{render:false,resetNotesPage:false,syncStatus:'Sincronizado'});
+    setSyncStatus('Sincronizado');return true;
   }catch(error){
-    cloudLoadHadError=true;
-    console.error('Erro ao carregar Firestore:', error);
-
-    if(error && error.code==='permission-denied'){
-      setSyncStatus('Permissão negada');
-      cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');
-    }else{
-      setSyncStatus('Erro ao carregar');
-      cloudToast('Erro ao carregar dados da nuvem.');
-    }
-
+    cloudLoadHadError=true;console.error('Erro ao carregar Firestore:',error);
+    if(normalizedFirebaseCode(error)==='permission-denied'){setSyncStatus('Permissão negada');cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');}
+    else{setSyncStatus('Erro ao carregar');cloudToast('Erro ao carregar dados da nuvem.');}
     return false;
   }
 }
 function startCloudListener(){
-  if(cloudListenerStarted) return;
-  if(!window.firebaseDb || !window.firebaseFns) return;
-
+  if(cloudListenerStarted||!window.firebaseDb||!window.firebaseFns)return;
   cloudListenerStarted=true;
-
-  window.firebaseFns.onSnapshot(cloudRef(), (snap)=>{
-    if(!snap.exists()) return;
-
-    const data=snap.data() || {};
-
-    notes=Array.isArray(data.notes) ? data.notes.map(normalizeNote) : [];
-    clients=Array.isArray(data.clients) ? data.clients.map(normalizeClient) : [];
-    rules=data.rules ? Object.assign(rules, data.rules) : rules;
-    clientLinks=data.clientLinks ? Object.assign({docs:{},names:{}}, data.clientLinks) : {docs:{},names:{}};
-
-    const loadedSignature=stateSignature();
-    if(typeof repairClientsAndLinks==='function') repairClientsAndLinks({silent:true,save:false});
-    else if(typeof dedupeClients==='function') dedupeClients();
-    migrateRenatoNotes({silent:true,save:false,render:false});
-    if(loadedSignature!==stateSignature()) saveState();
-
-    renderNotes();
-    renderClientes();
-    renderRegras();
-
-    setSyncStatus('Sincronizado');
-
-  }, (error)=>{
-    console.error('Erro no listener Firebase:', error);
-
-    if(error && error.code==='permission-denied'){
-      setSyncStatus('Permissão negada');
-      cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');
-    }else{
-      setSyncStatus('Erro de conexão');
-      cloudToast('Erro de conexão com a nuvem.');
+  window.firebaseFns.onSnapshot(cloudRef(),async snap=>{
+    if(!snap.exists())return;
+    if(bulkImportInProgress||applyingCloudState){queuedCloudSnapshot=snap;return;}
+    try{
+      await applyApplicationState(snap.data()||{},{render:true,resetNotesPage:false,syncStatus:'Sincronizado'});
+    }catch(error){
+      if(normalizedFirebaseCode(error)==='aborted')return;
+      console.error('Erro ao aplicar o estado do Firebase:',error);setSyncStatus('Erro ao carregar notas');cloudToast('Não foi possível aplicar o estado completo da nuvem.');
     }
+  },error=>{
+    console.error('Erro no listener Firebase:',error);
+    if(normalizedFirebaseCode(error)==='permission-denied'){setSyncStatus('Permissão negada');cloudToast('Permissão negada no Firestore. Verifique as regras do banco.');}
+    else{setSyncStatus('Erro de conexão');cloudToast('Erro de conexão com a nuvem.');}
   });
 }
 /* ---------- vínculo de cliente / tipo ---------- */
@@ -1762,30 +2553,17 @@ function dedupeClients(){
   rebuildClientLinks();
 }
 function repairClientsAndLinks(options={}){
-  const silent=!!options.silent;
-  const shouldSave=options.save!==false;
-  const before=stateSignature();
-  notes.forEach(n=>normalizeNote(n));
-  clients.forEach(c=>normalizeClient(c));
-  dedupeClients();
-  notes.forEach(n=>{
-    normalizeNote(n);
-    linkClientAndTipo(n,{create:true});
-    fillRenatoReferenceNonIEData(n);
-    fillRenatoMissingIEs(n);
-    if(!n.status) classifyNote(n);
-    else applyRenatoInternalRule(n,{preserveIncluded:true});
-    registerRenatoIEsOnClient(n);
+  const silent=!!options.silent;const shouldSave=options.save!==false;const before=stateSignature();
+  notes.forEach(note=>normalizeNote(note));clients.forEach(client=>normalizeClient(client));dedupeClients();
+  notes.forEach(note=>{
+    normalizeNote(note);linkClientAndTipo(note,{create:true});fillRenatoReferenceNonIEData(note);fillRenatoMissingIEs(note);
+    if(!note.status)classifyNote(note);else applyRenatoInternalRule(note,{preserveIncluded:true});registerRenatoIEsOnClient(note);
   });
-  dedupeClients();
-  const changed=before!==stateSignature();
-  fillClientSelect();
-  renderNotes();
-  renderClientes();
-  renderRegras();
-  if(shouldSave && changed) saveState();
-  if(!silent) toast(changed?'Vínculos reprocessados e sincronizados.':'Vínculos conferidos. Nenhuma alteração necessária.');
-  return {changed};
+  dedupeClients();const validation=validateNoteClientRelationships(notes,clients,{rebuildLinks:true});const changed=before!==stateSignature();
+  if(options.render!==false)synchronizeAllViewsAfterStateChange({resetNotesPage:false});
+  if(shouldSave&&changed&&!applyingCloudState&&!bulkImportInProgress)saveState();
+  if(!silent)toast(changed?'Vínculos reprocessados e sincronizados.':'Vínculos conferidos. Nenhuma alteração necessária.');
+  return {changed,validation};
 }
 /* ---------- classificação ---------- */
 function classifyNote(note,options={}){
@@ -1853,10 +2631,12 @@ function switchView(id){
 /* ---------- filtros / tabela de notas ---------- */
 function clientName(id){ const c=clients.find(x=>x.id===id); return c?(cleanClientName(c.nome)||'—'):'—'; }
 function fillClientSelect(){
-  const sel=document.getElementById('f-cliente');
-  const cur=sel.value;
-  sel.innerHTML='<option value="">Todos</option>'+clients.map(c=>`<option value="${c.id}">${escapeHTML(cleanClientName(c.nome)||'—')}</option>`).join('');
-  sel.value=cur;
+  const sel=document.getElementById('f-cliente');if(!sel)return;
+  const current=sel.value||filters.cliente||'';const unique=new Map();
+  clients.forEach(client=>{if(client&&client.id&&!unique.has(client.id))unique.set(client.id,client);});
+  const ordered=Array.from(unique.values()).sort((a,b)=>(cleanClientName(a.nome)||'').localeCompare(cleanClientName(b.nome)||'','pt-BR'));
+  sel.innerHTML='<option value="">Todos</option>'+ordered.map(client=>`<option value="${escapeHTML(client.id)}">${escapeHTML(cleanClientName(client.nome)||'—')}</option>`).join('');
+  if(current&&unique.has(current)){sel.value=current;filters.cliente=current;}else{sel.value='';if(filters.cliente&&!unique.has(filters.cliente))filters.cliente='';}
 }
 function collectFilters(){
   const g=id=>document.getElementById(id).value;
@@ -2211,15 +2991,9 @@ function saveClientForm(){
   saveState(); renderClientes(); renderNotes();
   toast('Cliente cadastrado/atualizado.');
 }
-function clientStats(id){
-  const list=notes.filter(n=>n.clienteId===id);
-  const sum=arr=>arr.reduce((acc,n)=>acc+(Number(n.valorTotal)||0),0);
-  return {
-    qtd:list.length, total:sum(list),
-    naoInc:sum(list.filter(n=>n.status==='Não incluído')),
-    inc:sum(list.filter(n=>n.status==='Incluído')),
-    naoNec:sum(list.filter(n=>n.status==='Não necessário'))
-  };
+function clientStats(id,statsMap=null){
+  const stats=(statsMap||buildClientNoteStats(notes)).get(id)||{quantidade:0,valorTotal:0,naoIncluido:0,incluido:0,naoNecessario:0};
+  return {qtd:stats.quantidade,total:stats.valorTotal,naoInc:stats.naoIncluido,inc:stats.incluido,naoNec:stats.naoNecessario};
 }
 const RENATO_DELETE_CONFIRMATION='EXCLUIR RENATO';
 
@@ -2561,19 +3335,18 @@ async function confirmRemoveClient(){
     : 'Cliente removido.');
 }
 function renderClientes(){
-  const tbody=document.getElementById('clientsTbody');
-  if(!clients.length){
-    tbody.innerHTML=`<tr><td colspan="5"><div class="empty-state">Nenhum cliente cadastrado.</div></td></tr>`;
-    return;
-  }
-  tbody.innerHTML=clients.map(c=>{
-    const qtd=notes.filter(n=>n.clienteId===c.id).length;
+  const tbody=document.getElementById('clientsTbody');if(!tbody)return;
+  if(!clients.length){tbody.innerHTML=`<tr><td colspan="5"><div class="empty-state">Nenhum cliente cadastrado.</div></td></tr>`;return;}
+  const statsMap=buildClientNoteStats(notes);
+  const ordered=clients.slice().sort((a,b)=>(cleanClientName(a.nome)||'').localeCompare(cleanClientName(b.nome)||'','pt-BR'));
+  tbody.innerHTML=ordered.map(client=>{
+    const stats=statsMap.get(client.id)||{quantidade:0};
     return `<tr>
-      <td>${escapeHTML(cleanClientName(c.nome)||'—')}</td>
-      <td class="mono">${escapeHTML(formatCpfCnpj(c.docKey || c.doc))}</td>
-      <td>${c.municipio?escapeHTML(c.municipio+'/'+(c.uf||'')):'—'}</td>
-      <td class="mono">${qtd}</td>
-      <td><button class="btn sm ghost" onclick="openClientDetail('${c.id}')">Ver</button><button class="btn sm danger" onclick="askRemoveClient('${c.id}')">Remover</button></td>
+      <td>${escapeHTML(cleanClientName(client.nome)||'—')}</td>
+      <td class="mono">${escapeHTML(formatCpfCnpj(client.docKey||client.doc))}</td>
+      <td>${client.municipio?escapeHTML(client.municipio+'/'+(client.uf||'')):'—'}</td>
+      <td class="mono">${stats.quantidade}</td>
+      <td><button class="btn sm ghost" onclick="openClientDetail('${client.id}')">Ver</button><button class="btn sm danger" onclick="askRemoveClient('${client.id}')">Remover</button></td>
     </tr>`;
   }).join('');
 }
@@ -3201,7 +3974,8 @@ function showPreview(rows, source){
     r.origem='';
     r._situacao=situationFor(r);
   });
-  pendingPreview={rows, source, origem:''};
+  pendingPreview={rows,source,origem:'',fileReport:cleanForCloud(lastFileProcessingReport),bulkJobId:''};
+  resetBulkImportProgress();
   previewPage=1;
   previewPageSize=DEFAULT_PAGE_SIZE;
   const card=document.getElementById('previewCard');
@@ -3215,6 +3989,7 @@ function cancelPreviewImport(){
   pendingPreview=null;
   previewPage=1;
   document.getElementById('previewCard').style.display='none';
+  resetBulkImportProgress();
   renderClientes();
   renderNotes();
 }
@@ -3310,7 +4085,7 @@ function showAuditReport(report){
     <div class="modal-actions"><button class="btn sm" onclick="closeDetail()">Fechar</button><button class="btn sm" onclick="repairClientsAndLinks(); closeDetail()">Reprocessar vínculos</button></div>`;
   document.getElementById('modalOverlay').classList.add('show');
 }
-function confirmPreviewImport(){
+function confirmPreviewImportLegacy(){
   if(!pendingPreview) return;
   const origem=document.getElementById('previewOrigem')?.value || '';
   if(!origem){ toast('Selecione se as notas são do Emitente ou do Destinatário.'); return; }
@@ -3369,21 +4144,21 @@ function downloadBackup(){
   toast('Backup baixado.');
 }
 function uploadBackup(file){
-  if(!file) return;
+  if(!file)return;
   const reader=new FileReader();
-  reader.onload=async e=>{
+  reader.onload=async event=>{
     try{
-      const data=JSON.parse(e.target.result);
-      notes=(data.notes||[]).map(normalizeNote);
-      clients=(data.clients||[]).map(normalizeClient);
-      rules=data.rules ? Object.assign(rules, data.rules) : rules;
-      clientLinks=data.clientLinks ? Object.assign({docs:{},names:{}}, data.clientLinks) : {docs:{},names:{}};
-      repairClientsAndLinks({silent:true, save:false});
-      migrateRenatoNotes({silent:true,save:false,render:false});
-      renderNotes(); renderClientes(); renderRegras();
-      const saved=await saveCloudState();
-      if(saved) toast('Backup restaurado e salvo na nuvem.');
-    }catch(err){ toast('Arquivo de backup inválido.'); }
+      const data=JSON.parse(event.target.result);
+      const backupState={
+        notesStorageMode:'inline',notes:Array.isArray(data.notes)?data.notes:[],notesCount:Array.isArray(data.notes)?data.notes.length:0,
+        clients:Array.isArray(data.clients)?data.clients:[],clientsCount:Array.isArray(data.clients)?data.clients.length:0,
+        rules:data.rules||rules,clientLinks:data.clientLinks||{docs:{},names:{}},stateRevision:createStateRevision(),updatedAtMs:Date.now()
+      };
+      await applyApplicationState(backupState,{render:false,resetNotesPage:true});
+      repairClientsAndLinks({silent:true,save:false,render:false});migrateRenatoNotes({silent:true,save:false,render:false});validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
+      const saved=await saveCloudState({forceVersioned:notes.length>=200,source:'BACKUP_RESTORE',renderAfterSave:true});
+      if(saved)toast('Backup restaurado, confirmado na nuvem e todas as abas sincronizadas.');
+    }catch(error){console.error('Backup inválido.',error);toast('Arquivo de backup inválido.');}
   };
   reader.readAsText(file);
 }
@@ -3762,49 +4537,57 @@ function buildCompleteDanfeDataFromPDF(text,file,row){
   })||{};
   return data;
 }
-async function processFilesWithConcurrency(files,limit,worker,onProgress){
-  const list=Array.from(files||[]); const results=new Array(list.length); let cursor=0,done=0;
+async function processFilesWithConcurrency(files,limit,worker,onProgress,onError){
+  const list=Array.from(files||[]);const results=new Array(list.length);let cursor=0,done=0;
   async function run(){
-    while(true){ const index=cursor++; if(index>=list.length) return; try{ results[index]=await worker(list[index],index); }catch(error){ console.error('Falha ao processar',list[index]?.name,error); results[index]=null; } done++; if(onProgress) onProgress(done,list.length,list[index]); await new Promise(r=>setTimeout(r,0)); }
+    while(true){
+      const index=cursor++;if(index>=list.length)return;
+      try{results[index]=await worker(list[index],index);}catch(error){console.error('Falha ao processar',list[index]?.name,error);results[index]=null;if(onError)onError(error,list[index],index);}
+      done++;if(onProgress)onProgress(done,list.length,list[index]);await new Promise(resolve=>setTimeout(resolve,0));
+    }
   }
-  await Promise.all(Array.from({length:Math.min(limit,list.length)},run));
+  await Promise.all(Array.from({length:Math.min(Math.max(1,limit),list.length||1)},run));
   return results.filter(Boolean);
 }
 async function handleXMLFiles(files){
-  const status=document.getElementById('xmlNote');
-  if(!files?.length) return;
+  const status=document.getElementById('xmlNote');if(!files?.length)return;
+  const errors=[];lastFileProcessingReport={totalFiles:files.length,processedFiles:0,errors};
   status.textContent=`Processando 0 de ${files.length} XML...`;
   const rows=await processFilesWithConcurrency(files,3,async file=>{
-    const text=await file.text();
-    const xml=new DOMParser().parseFromString(text,'text/xml');
+    const xmlText=await file.text();
+    const xml=new DOMParser().parseFromString(xmlText,'text/xml');
     if(findXmlElement(xml,'parsererror')) throw new Error('XML inválido');
-    return parseNFeXML(xml,file.name);
-  },(done,total)=>status.textContent=`Processando ${done} de ${total} XML...`);
-  status.textContent=`${rows.length} nota(s) extraída(s). Revise a prévia.`;
+    const row=parseNFeXML(xml,file.name);
+    if(!row) throw new Error('Não foi possível identificar os dados mínimos da NF-e.');
+    return row;
+  },(done,total,file)=>{lastFileProcessingReport.processedFiles=done;status.textContent=`Processando XML ${done} de ${total}${file?.name?` — ${file.name}`:''}`;},(error,file)=>errors.push({arquivo:file?.name||'XML sem nome',motivo:error?.message||String(error)}));
+  status.textContent=`${rows.length} nota(s) extraída(s) de ${files.length} XML${errors.length?` · ${errors.length} arquivo(s) com erro`:''}. Revise a prévia.`;
   showPreview(rows,'xml');
 }
 async function handlePDFFiles(files){
-  const status=document.getElementById('pdfNote');
-  if(!files?.length) return;
+  const status=document.getElementById('pdfNote');if(!files?.length)return;
+  const errors=[];lastFileProcessingReport={totalFiles:files.length,processedFiles:0,errors};
   status.textContent=`Processando 0 de ${files.length} PDF...`;
   const rows=await processFilesWithConcurrency(files,2,async file=>{
-    const buf=await file.arrayBuffer();
-    const pdf=await pdfjsLib.getDocument({data:buf}).promise;
-    let text='';
-    for(let p=1;p<=pdf.numPages;p++){
-      const page=await pdf.getPage(p); const content=await page.getTextContent();
-      text+=content.items.map(i=>i.str).join(' ')+'\n';
-      await new Promise(r=>setTimeout(r,0));
+    let buffer=null,pdf=null,page=null,content=null;
+    try{
+      buffer=await file.arrayBuffer();pdf=await pdfjsLib.getDocument({data:buffer}).promise;let pdfText='';
+      for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
+        page=await pdf.getPage(pageNumber);content=await page.getTextContent();pdfText+=content.items.map(item=>item.str).join(' ')+'\n';
+        if(page?.cleanup)page.cleanup();page=null;content=null;await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      const row=parsePDFText(pdfText,file.name);if(!row)throw new Error('Não foi possível identificar os dados mínimos do PDF.');
+      const data=buildCompleteDanfeDataFromPDF(pdfText,file,row);
+      delete data.pdfFile;delete data.pdfOriginalPendente;
+      row._danfePending=data;row.danfeRef=onlyDigits(row.chaveAcesso);row.danfeFonte='PDF';row.danfeDetalhesDisponiveis=!!data.produtosEstruturados;row.danfePossuiPDF=false;row.danfeQuantidadeItens=data.quantidadeItens||0;
+      pdfText='';return row;
+    }finally{
+      try{if(page?.cleanup)page.cleanup();}catch(error){}
+      try{if(pdf?.destroy)await pdf.destroy();}catch(error){}
+      content=null;page=null;pdf=null;buffer=null;
     }
-    await pdf.destroy();
-    const row=parsePDFText(text,file.name);
-    const data=buildCompleteDanfeDataFromPDF(text,file,row);
-    row._danfePending=data;
-    row.danfeRef=onlyDigits(row.chaveAcesso);
-    row.danfeFonte='PDF'; row.danfeDetalhesDisponiveis=!!data.produtosEstruturados; row.danfePossuiPDF=true; row.danfeQuantidadeItens=data.quantidadeItens||0;
-    return row;
-  },(done,total)=>status.textContent=`Processando ${done} de ${total} PDF...`);
-  status.textContent=`${rows.length} arquivo(s) processado(s). Revise a prévia.`;
+  },(done,total,file)=>{lastFileProcessingReport.processedFiles=done;status.textContent=`Processando PDF ${done} de ${total}${file?.name?` — ${file.name}`:''}`;},(error,file)=>errors.push({arquivo:file?.name||'PDF sem nome',motivo:error?.message||String(error)}));
+  status.textContent=`${rows.length} arquivo(s) processado(s) de ${files.length}${errors.length?` · ${errors.length} arquivo(s) com erro`:''}. Revise a prévia.`;
   showPreview(rows,'pdf');
 }
 function danfeDocRef(key){ return window.firebaseFns.doc(window.firebaseDb,DANFE_COLLECTION,key); }
@@ -3833,38 +4616,29 @@ function mergeDanfeMain(existing,incoming){
   if(incomingXml) return compactObject({...existing,...incoming,pdfOriginal:incoming.pdfOriginal||existing.pdfOriginal})||incoming;
   return compactObject({...existing,...incoming,identificacao:{...(existing.identificacao||{}),...(incoming.identificacao||{})},emitente:{...(existing.emitente||{}),...(incoming.emitente||{})},destinatario:{...(existing.destinatario||{}),...(incoming.destinatario||{})},totais:{...(existing.totais||{}),...(incoming.totais||{})},informacoesAdicionais:{...(existing.informacoesAdicionais||{}),...(incoming.informacoesAdicionais||{})}})||incoming;
 }
-async function saveDanfePayload(payload){
+async function saveDanfePayload(payload,progressOptions={}){
   const key=onlyDigits(payload?.chaveAcesso||payload?.identificacao?.chaveAcesso||'');
-  if(key.length!==44) throw new Error('DANFE sem chave válida.');
-  const ok=await waitForFirebaseReady(); if(!ok) throw new Error('Firebase indisponível.');
-  let pdfOriginal=payload.pdfOriginal;
-  let pdfUploadError='';
-  if(payload.pdfFile && window.firebaseStorage && window.firebaseStorageFns){
-    try{
-      const path=danfeStoragePath(key,payload.pdfFile.name);
-      const ref=window.firebaseStorageFns.storageRef(window.firebaseStorage,path);
-      await window.firebaseStorageFns.uploadBytes(ref,payload.pdfFile,{contentType:'application/pdf',customMetadata:{chaveAcesso:key}});
-      pdfOriginal={storagePath:path,nomeArquivo:payload.pdfFile.name,tamanho:payload.pdfFile.size,contentType:'application/pdf'};
-    }catch(error){ pdfUploadError=error?.message||'Falha ao enviar PDF ao Storage.'; console.error('Erro ao salvar PDF original',error); }
-  }
+  if(key.length!==44) throw Object.assign(new Error('DANFE sem chave válida.'),{code:'invalid-argument'});
+  const ok=await waitForFirebaseReady();if(!ok)throw Object.assign(new Error('Firebase indisponível.'),{code:'unavailable'});
   let existing={};
-  try{ const snap=await window.firebaseFns.getDoc(danfeDocRef(key)); if(snap.exists()) existing=snap.data()||{}; }catch(e){}
+  try{
+    const snap=await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.getDoc(danfeDocRef(key)),FIREBASE_WRITE_TIMEOUT_MS,`Leitura da DANFE ${key}`),{label:`Leitura da DANFE ${key}`,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
+    if(snap.exists())existing=snap.data()||{};
+  }catch(error){if(normalizedFirebaseCode(error)!=='not-found')console.warn('Não foi possível consultar a DANFE anterior.',error);}
   const items=Array.isArray(payload.itens)?payload.itens.map(compactObject).filter(Boolean):[];
-  const incomingMain=compactObject({...payload,chaveAcesso:key,pdfFile:undefined,pdfOriginalPendente:undefined,pdfOriginal,quantidadeItens:items.length||payload.quantidadeItens||0,
-    quantidadeBlocos:items.length?Math.ceil(items.length/DANFE_BLOCK_SIZE):(payload.quantidadeBlocos||0),atualizadoEm:nowISO(),versaoEstrutura:DANFE_VERSION})||{};
-  delete incomingMain.itens;
-  const main=mergeDanfeMain(existing,incomingMain);
-  await window.firebaseFns.setDoc(danfeDocRef(key),cleanForCloud(main),{merge:true});
+  const incomingMain=compactObject({...payload,chaveAcesso:key,pdfFile:undefined,pdfOriginalPendente:undefined,pdfOriginal:existing.pdfOriginal,
+    quantidadeItens:items.length||payload.quantidadeItens||0,quantidadeBlocos:items.length?Math.ceil(items.length/DANFE_BLOCK_SIZE):(payload.quantidadeBlocos||0),atualizadoEm:nowISO(),versaoEstrutura:DANFE_VERSION})||{};
+  delete incomingMain.itens;const main=mergeDanfeMain(existing,incomingMain);
+  await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(danfeDocRef(key),cleanForCloud(main),{merge:true}),FIREBASE_WRITE_TIMEOUT_MS,`Gravação da DANFE ${key}`),{label:`Gravação da DANFE ${key}`,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
   if(items.length && (String(payload.fonte||'').toUpperCase()==='XML' || !existing.quantidadeItens || payload.produtosEstruturados)){
-    const blocks=[]; for(let i=0;i<items.length;i+=DANFE_BLOCK_SIZE) blocks.push(items.slice(i,i+DANFE_BLOCK_SIZE));
-    for(let start=0;start<blocks.length;start+=350){
-      const batch=window.firebaseFns.writeBatch(window.firebaseDb);
-      blocks.slice(start,start+350).forEach((block,offset)=>batch.set(danfeItemRef(key,start+offset),{itens:cleanForCloud(block),atualizadoEm:window.firebaseFns.serverTimestamp()}));
-      await batch.commit();
+    const blocks=[];for(let i=0;i<items.length;i+=DANFE_BLOCK_SIZE)blocks.push(items.slice(i,i+DANFE_BLOCK_SIZE));
+    for(let blockIndex=0;blockIndex<blocks.length;blockIndex++){
+      const block=blocks[blockIndex];
+      await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(danfeItemRef(key,blockIndex),{itens:cleanForCloud(block),atualizadoEm:window.firebaseFns.serverTimestamp()}),FIREBASE_WRITE_TIMEOUT_MS,`Gravação dos produtos da DANFE ${key} — bloco ${blockIndex+1}`),{label:`Produtos da DANFE ${key} — bloco ${blockIndex+1}`,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
     }
   }
   cacheSetDanfe(key,{main,items:items.slice(),loadedBlocks:new Set(items.length?Array.from({length:Math.ceil(items.length/DANFE_BLOCK_SIZE)},(_,i)=>i):[]),embedded:false});
-  return {key,main,pdfUploadError};
+  return {key,main,pdfUploadError:''};
 }
 function applyDanfeReference(note,key,main){
   if(!note || onlyDigits(key).length!==44) return false;
@@ -3912,47 +4686,226 @@ function mergePendingPayload(existing,incoming){
   const primary=rank(incoming)>=rank(existing)?incoming:existing; const secondary=primary===incoming?existing:incoming;
   return {...secondary,...primary,pdfFile:primary.pdfFile||secondary.pdfFile,pdfOriginal:primary.pdfOriginal||secondary.pdfOriginal};
 }
-async function confirmPreviewImport(){
-  if(!pendingPreview) return;
-  const origem=document.getElementById('previewOrigem')?.value||'';
-  if(!origem){toast('Selecione se as notas são do Emitente ou do Destinatário.');return;}
-  applyOriginToPreviewRows();
-  const rows=pendingPreview.rows,totalBefore=notes.length;
-  const count={processadas:rows.length,novas:0,novaOrigem:0,atualizacoes:0,invalidas:0,jaImportadas:0,jaIncluidas:0,erro:0};
-  const payloads=new Map(); let importadas=0; let baseChanged=false;
-  setSyncStatus('Preparando importação...');
-  for(const row of rows){
-    normalizeNote(row); row.origem=origem; applySelectedClientFallback(row,origem); linkClientAndTipo(row,{create:false}); fillRenatoMissingIEs(row); classifyNote(row,{preserveIncluded:true});
-    const situation=situationFor(row); const payload=pendingDanfeForRow(row); const key=onlyDigits(row.chaveAcesso||'');
-    if(payload&&key.length===44) payloads.set(key,mergePendingPayload(payloads.get(key),payload));
-    if(situation==='Erro de leitura'){count.erro++;continue;}
-    if(situation==='Já importada'){count.jaImportadas++;continue;}
-    if(situation==='Já importada e incluída'){count.jaIncluidas++;continue;}
-    if(situation==='Atualização de DANFE'){
-      count.atualizacoes++; const existing=findExistingImportedNote(row);
-      if(existing&&payload){ enrichNoteFromDanfeMissingOnly(existing,payload); applyDanfeReference(existing,key,payload); baseChanged=true; }
-      continue;
-    }
-    if(situation==='Nova')count.novas++; else if(situation==='Nova origem da mesma nota')count.novaOrigem++; else if(situation==='Duplicidade inválida — nota não encontrada na base')count.invalidas++; else continue;
-    const clean={...row}; stripTransientDanfeFields(clean); normalizeNote(clean); clean.origem=origem; if(origem==='Emitente')clean.tipo='Saída'; if(origem==='Destinatário')clean.tipo='Entrada';
-    linkClientAndTipo(clean,{create:true}); fillRenatoMissingIEs(clean); classifyNote(clean,{preserveIncluded:true}); registerRenatoIEsOnClient(clean);
-    if(payload) applyDanfeReference(clean,key,payload); else {clean.danfeFonte=clean.danfeFonte||'PLANILHA';clean.danfeDetalhesDisponiveis=!!clean.danfeDetalhesDisponiveis;}
-    notes.push(clean);importadas++;baseChanged=true;
-  }
-  dedupeClients(); migrateRenatoNotes({silent:true,save:false,render:false});
-  setSyncStatus('Salvando notas...');
-  if(baseChanged) await saveCloudState();
-  const payloadEntries=Array.from(payloads.values()); let detailSaved=0; let pdfWarnings=0;
-  await processFilesWithConcurrency(payloadEntries,2,async payload=>{
-    const result=await saveDanfePayload(payload); detailSaved++; if(result.pdfUploadError)pdfWarnings++;
-    notes.filter(n=>onlyDigits(n.chaveAcesso)===result.key).forEach(n=>applyDanfeReference(n,result.key,result.main));
-    return result;
-  },(done,total)=>setSyncStatus(`Salvando DANFEs ${done} de ${total}...`));
-  if(payloadEntries.length) await saveCloudState();
-  const totalAfter=notes.length; const summary=importSummaryFromCounts(count,totalBefore,totalAfter)+(detailSaved?` | DANFEs salvas: ${detailSaved}`:'')+(pdfWarnings?` | PDFs não enviados: ${pdfWarnings}`:'');
-  setImportSummary(pendingPreview.source,summary); lastImportAudit={generatedAt:nowISO(),source:pendingPreview.source,origem,processadas:count.processadas,importadas,count,totalBefore,totalAfter};
-  pendingPreview=null;previewPage=1;document.getElementById('previewCard').style.display='none';renderClientes();renderNotes();switchView('notas');setSyncStatus('Sincronizado');toast(`${importadas} nota(s) importada(s) e ${detailSaved} DANFE(s) atualizada(s).`);
+function formatBulkElapsed(milliseconds){
+  const seconds=Math.max(0,Math.floor(milliseconds/1000));const h=Math.floor(seconds/3600);const m=Math.floor((seconds%3600)/60);const s=seconds%60;
+  return [h,m,s].map(value=>String(value).padStart(2,'0')).join(':');
 }
+function startBulkImportElapsed(){
+  bulkImportStartedAt=Date.now();clearInterval(bulkImportElapsedTimer);
+  const update=()=>{const el=document.getElementById('bulkProgressElapsed');if(el)el.textContent=formatBulkElapsed(Date.now()-bulkImportStartedAt);};
+  update();bulkImportElapsedTimer=setInterval(update,1000);
+}
+function stopBulkImportElapsed(){clearInterval(bulkImportElapsedTimer);bulkImportElapsedTimer=null;}
+function stopBulkImportWatchdog(){clearTimeout(bulkImportWatchdogTimer);bulkImportWatchdogTimer=null;bulkImportWatchdogReject=null;}
+function resetBulkImportWatchdog(){
+  bulkImportLastProgressAt=Date.now();clearTimeout(bulkImportWatchdogTimer);
+  if(!bulkImportWatchdogReject)return;
+  bulkImportWatchdogTimer=setTimeout(()=>{
+    const error=Object.assign(new Error('Nenhuma atualização de progresso foi recebida durante 45 segundos.'),{code:'local-timeout',firestoreStage:lastBulkImportContext?.stage||'Watchdog da importação',firestorePath:lastBulkImportContext?.path||'livroCaixa/basePrincipal'});
+    const reject=bulkImportWatchdogReject;stopBulkImportWatchdog();reject(error);
+  },IMPORT_WATCHDOG_TIMEOUT_MS);
+}
+function createBulkImportWatchdogPromise(){
+  stopBulkImportWatchdog();
+  return new Promise((_,reject)=>{bulkImportWatchdogReject=reject;resetBulkImportWatchdog();});
+}
+function updateBulkImportProgress(patch={}){
+  resetBulkImportWatchdog();
+  const box=document.getElementById('bulkImportProgress');if(!box)return;box.classList.add('show');
+  const set=(id,value)=>{const el=document.getElementById(id);if(el&&value!==undefined)el.textContent=value;};
+  set('bulkProgressTitle',patch.title||'Confirmação da importação');
+  set('bulkProgressStage',patch.stage||document.getElementById('bulkProgressStage')?.textContent||'—');
+  const blockText=patch.blockText!==undefined?patch.blockText:(patch.totalBlocks?`Bloco ${patch.block||0} de ${patch.totalBlocks}`:undefined);set('bulkProgressBlock',blockText);
+  if(patch.confirmed!==undefined||patch.totalNotes!==undefined){const current=patch.confirmed??0;const total=patch.totalNotes??0;set('bulkProgressNotes',`${current} de ${total}`);}
+  if(patch.attempt!==undefined)set('bulkProgressAttempt',`${patch.attempt} de ${patch.maxAttempts||FIREBASE_MAX_RETRIES}`);
+  else if(patch.attemptText!==undefined)set('bulkProgressAttempt',patch.attemptText);
+  const message=document.getElementById('bulkProgressMessage');if(message&&patch.message!==undefined){message.textContent=patch.message||'';message.classList.toggle('error',!!patch.error);}
+  const bar=document.getElementById('bulkProgressBar');if(bar&&patch.percent!==undefined)bar.style.width=`${Math.max(0,Math.min(100,Number(patch.percent)||0))}%`;
+}
+function resetBulkImportProgress(){
+  stopBulkImportElapsed();const box=document.getElementById('bulkImportProgress');if(box)box.classList.remove('show');
+  const bar=document.getElementById('bulkProgressBar');if(bar)bar.style.width='0%';
+  ['bulkProgressStage','bulkProgressBlock','bulkProgressNotes','bulkProgressAttempt','bulkProgressMessage'].forEach(id=>{const el=document.getElementById(id);if(el)el.textContent=id==='bulkProgressNotes'?'0 de 0':'—';});
+  const msg=document.getElementById('bulkProgressMessage');if(msg){msg.textContent='';msg.classList.remove('error');}
+}
+function finishBulkImportGuard(options={}){
+  const queued=queuedCloudSnapshot;bulkImportInProgress=false;bulkImportDirty=false;queuedCloudSnapshot=null;clearTimeout(window._cloudSaveTimer);stopBulkImportElapsed();stopBulkImportWatchdog();
+  if(queued)setTimeout(()=>reconcileQueuedCloudSnapshot(queued),0);
+}
+function formatDetailedBulkError(error,context={}){
+  const code=normalizedFirebaseCode(error)||'sem-código';const attempt=error?.bulkAttempt||context.attempt||lastBulkImportContext?.attempt||'—';const block=context.block||lastBulkImportContext?.block||'—';
+  const stage=context.stage||error?.firestoreStage||lastBulkImportContext?.stage||'SALVAMENTO';const path=context.path||error?.firestorePath||lastBulkImportContext?.path||'livroCaixa/basePrincipal';const confirmed=error?.confirmedNotes??lastBulkImportContext?.confirmed??0;
+  return `FALHA AO GRAVAR NO FIRESTORE\n\nETAPA:\n${stage}\n\nCAMINHO:\n${path}\n\nBLOCO:\n${block}\n\nTENTATIVA:\n${attempt} DE ${error?.bulkMaxAttempts||FIREBASE_MAX_RETRIES}\n\nNOTAS JÁ CONFIRMADAS:\n${confirmed}\n\nCÓDIGO:\n${code}\n\nMENSAGEM:\n${firestoreErrorMessage(error)}\n\nA BASE ANTERIOR FOI PRESERVADA.`;
+}
+function setConfirmImportBusy(busy,text){
+  const button=document.getElementById('btnConfirmImport');
+  if(!button) return;
+  if(!button.dataset.originalText) button.dataset.originalText=button.textContent||'Confirmar importação';
+  button.disabled=!!busy;
+  button.textContent=busy ? (text||'Salvando...') : button.dataset.originalText;
+}
+function snapshotImportState(){
+  return {
+    notes:cleanForCloud(notes),clients:cleanForCloud(clients),clientLinks:cleanForCloud(clientLinks),rules:cleanForCloud(rules),
+    cloudNotesStorageMode,cloudNotesChunkCount,cloudNotesActiveVersion,currentStateRevision,currentStateUpdatedAtMs
+  };
+}
+function restoreImportState(snapshot){
+  notes=Array.isArray(snapshot?.notes) ? snapshot.notes.map(normalizeNote) : [];
+  clients=Array.isArray(snapshot?.clients) ? snapshot.clients.map(normalizeClient) : [];
+  clientLinks=normalizeClientLinksShape(snapshot?.clientLinks);
+  rules=snapshot?.rules?cleanForCloud(snapshot.rules):rules;
+  cloudNotesStorageMode=snapshot?.cloudNotesStorageMode||cloudNotesStorageMode;
+  cloudNotesChunkCount=Number(snapshot?.cloudNotesChunkCount)||0;
+  cloudNotesActiveVersion=String(snapshot?.cloudNotesActiveVersion||'');
+  currentStateRevision=String(snapshot?.currentStateRevision||'');
+  currentStateUpdatedAtMs=Number(snapshot?.currentStateUpdatedAtMs)||0;
+}
+function preparePendingDanfeReference(note,key,payload){
+  if(!note || onlyDigits(key).length!==44 || !payload) return false;
+  let changed=false;
+  const set=(field,value)=>{ if(note[field]!==value){note[field]=value;changed=true;} };
+  set('danfeRef',key);
+  set('danfeFonte',payload.fonte||note.danfeFonte||'DADOS ATUAIS');
+  set('danfeQuantidadeItens',Number(payload.quantidadeItens||payload.itens?.length||0));
+  if(note.danfeDetalhesDisponiveis!==true) set('danfeDetalhesDisponiveis',false);
+  return changed;
+}
+function showImportSaveFailure(message,error=null,options={}){
+  const reason=message||describeCloudSaveError(error||lastCloudSaveError);const sizeKB=lastCloudPayloadBytes?Math.ceil(lastCloudPayloadBytes/1024):0;
+  document.getElementById('modalTitle').textContent=options.notesAlreadySaved?'Notas salvas · falha ao atualizar a interface':'Falha ao salvar a importação';
+  document.getElementById('modalBody').innerHTML=`
+    <div class="confirm-box"><div class="msg"><strong>${options.notesAlreadySaved?'As notas confirmadas na nuvem foram preservadas.':'As notas não foram removidas da prévia.'}</strong></div>
+      <div class="warn" style="margin-top:8px;white-space:pre-wrap;">${escapeHTML(reason)}</div>
+      ${sizeKB?`<div class="audit-note" style="margin-top:8px;">Tamanho aproximado da base local: ${sizeKB} KB.</div>`:''}
+    </div>
+    <div class="audit-note" style="margin-top:12px;">${options.notesAlreadySaved?'Use a ação abaixo para recarregar a revisão já confirmada no Firebase.':'A versão anterior continua ativa. Você pode tentar novamente; blocos já confirmados serão reaproveitados quando o ponto de retomada estiver disponível.'}</div>
+    <div class="modal-actions">${options.notesAlreadySaved?'<button class="btn primary sm" onclick="reloadLastConfirmedState()">Recarregar dados confirmados</button>':''}<button class="btn sm" onclick="closeDetail()">Voltar para a importação</button></div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+
+function withImportDraftState(importDraft,callback){
+  const previous={notes,clients,clientLinks,rules};
+  notes=importDraft.notes;clients=importDraft.clients;clientLinks=importDraft.clientLinks;rules=importDraft.rules;
+  try{return callback();}
+  finally{
+    importDraft.notes=notes;importDraft.clients=clients;importDraft.clientLinks=clientLinks;importDraft.rules=rules;
+    notes=previous.notes;clients=previous.clients;clientLinks=previous.clientLinks;rules=previous.rules;
+  }
+}
+async function buildImportDraftFromPreview(origem,onProgress){
+  const importDraft=createImportDraftFromCurrentState();const rows=pendingPreview.rows;const source=pendingPreview.source;const totalBefore=importDraft.notes.length;
+  const count={processadas:rows.length,novas:0,novaOrigem:0,atualizacoes:0,invalidas:0,jaImportadas:0,jaIncluidas:0,erro:0};
+  const payloads=new Map();let importadas=0;let baseChanged=false;
+  for(let start=0;start<rows.length;start+=20){
+    const end=Math.min(rows.length,start+20);
+    withImportDraftState(importDraft,()=>{
+      for(let index=start;index<end;index++){
+        const row=rows[index];normalizeNote(row);row.origem=origem;applySelectedClientFallback(row,origem);linkClientAndTipo(row,{create:false});fillRenatoMissingIEs(row);classifyNote(row,{preserveIncluded:true});
+        const situation=situationFor(row);const payload=pendingDanfeForRow(row);const key=onlyDigits(row.chaveAcesso||'');if(payload&&key.length===44)payloads.set(key,mergePendingPayload(payloads.get(key),payload));
+        if(situation==='Erro de leitura')count.erro++;
+        else if(situation==='Já importada')count.jaImportadas++;
+        else if(situation==='Já importada e incluída')count.jaIncluidas++;
+        else if(situation==='Atualização de DANFE'){
+          count.atualizacoes++;const existing=findExistingImportedNote(row);if(existing&&payload){enrichNoteFromDanfeMissingOnly(existing,payload);preparePendingDanfeReference(existing,key,payload);existing.danfeDetalhesPendentes=true;baseChanged=true;}
+        }else if(['Nova','Nova origem da mesma nota','Duplicidade inválida — nota não encontrada na base'].includes(situation)){
+          if(situation==='Nova')count.novas++;else if(situation==='Nova origem da mesma nota')count.novaOrigem++;else count.invalidas++;
+          const clean={...row};stripTransientDanfeFields(clean);normalizeNote(clean);clean.origem=origem;if(origem==='Emitente')clean.tipo='Saída';if(origem==='Destinatário')clean.tipo='Entrada';
+          linkClientAndTipo(clean,{create:true});fillRenatoMissingIEs(clean);classifyNote(clean,{preserveIncluded:true});registerRenatoIEsOnClient(clean);
+          if(payload){preparePendingDanfeReference(clean,key,payload);clean.danfeDetalhesPendentes=true;}else{clean.danfeFonte=clean.danfeFonte||'PLANILHA';clean.danfeDetalhesDisponiveis=!!clean.danfeDetalhesDisponiveis;}
+          notes.push(clean);importadas++;baseChanged=true;
+        }
+      }
+    });
+    if(onProgress)onProgress({stage:'Preparando notas',blockText:`Nota ${end} de ${rows.length}`,confirmed:end,totalNotes:rows.length,percent:3+Math.round((end/Math.max(1,rows.length))*7),message:'A base visível continua inalterada; as alterações estão somente no rascunho da importação.'});
+    await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  withImportDraftState(importDraft,()=>{
+    dedupeClients();rebuildClientLinks();const relationshipReport=validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
+    if(relationshipReport.brokenClientIds.length)console.warn('Vínculos quebrados corrigidos no rascunho antes da publicação.',relationshipReport);
+  });
+  return {importDraft,rows,source,totalBefore,count,payloads,importadas,baseChanged};
+}
+async function confirmPreviewImport(){
+  if(importConfirmationInProgress||bulkImportInProgress||!pendingPreview)return;
+  const origem=document.getElementById('previewOrigem')?.value||'';if(!origem){toast('Selecione se as notas são do Emitente ou do Destinatário.');return;}
+  importConfirmationInProgress=true;bulkImportInProgress=true;bulkImportDirty=false;queuedCloudSnapshot=null;clearTimeout(window._cloudSaveTimer);
+  const previousConfirmedState=snapshotImportState();let baseSaved=false;let serverConfirmed=false;let importJobId=pendingPreview.bulkJobId||'';let publishedVersion='';let publishedRevision='';
+  setConfirmImportBusy(true,'Preparando...');startBulkImportElapsed();
+  const watchdog=createBulkImportWatchdogPromise();
+  try{
+    applyOriginToPreviewRows();
+    updateBulkImportProgress({stage:'Preparando notas',blockText:'Analisando a prévia',confirmed:0,totalNotes:pendingPreview.rows.length,attemptText:'—',percent:3,message:'Criando um rascunho isolado. Notas, Clientes, cards e filtros continuam na base anterior.'});
+    setSyncStatus('Preparando importação...');
+    const preparedImport=await Promise.race([buildImportDraftFromPreview(origem,updateBulkImportProgress),watchdog]);
+    const {importDraft,rows,source,totalBefore,count,payloads,importadas,baseChanged}=preparedImport;
+    let confirmedState={notes:previousConfirmedState.notes,clients:previousConfirmedState.clients,clientLinks:previousConfirmedState.clientLinks,rules:previousConfirmedState.rules,manifest:{notesStorageMode:cloudNotesStorageMode,notesCount:previousConfirmedState.notes.length,clientsCount:previousConfirmedState.clients.length,stateRevision:currentStateRevision}};
+    if(baseChanged){
+      setConfirmImportBusy(true,'Salvando notas...');setSyncStatus('Testando acesso ao Firestore...');
+      const result=await Promise.race([saveImportDraftToFirestore(importDraft,{jobId:importJobId||undefined,danfePayloads:Array.from(payloads.values()),source:`IMPORT_${String(source||'').toUpperCase()}`,keepLocal:true,onProgress:updateBulkImportProgress}),watchdog]);
+      importJobId=result.jobId;pendingPreview.bulkJobId=importJobId;publishedVersion=result.revision;publishedRevision=result.stateRevision;confirmedState=result.confirmedState;baseSaved=true;serverConfirmed=true;
+      updateBulkImportProgress({stage:'Sincronizando abas',blockText:'Aplicando estado confirmado',confirmed:confirmedState.notes.length,totalNotes:confirmedState.notes.length,percent:98,message:'A leitura direta do servidor confirmou a revisão. Atualizando Notas, Clientes, filtros e cards uma única vez.'});
+      await applyApplicationState(confirmedState.manifest,{loadedNotes:confirmedState.notes,render:true,resetNotesPage:false,syncStatus:'Notas confirmadas no Firestore'});
+      lastConfirmedVersionId=publishedVersion;lastConfirmedRevision=publishedRevision;
+      updateBulkImportProgress({stage:'Notas confirmadas no Firestore',block:confirmedState.manifest.notesChunkCount,totalBlocks:confirmedState.manifest.notesChunkCount,confirmed:notes.length,totalNotes:notes.length,percent:100,message:'NOTAS CONFIRMADAS NO FIRESTORE.'});
+      setSyncStatus('Notas confirmadas no Firestore');
+    }
+    let notesByAccessKey=new Map();const rebuildNotesByKey=()=>{notesByAccessKey=new Map();notes.forEach(note=>{const key=onlyDigits(note.chaveAcesso||'');if(key.length===44){if(!notesByAccessKey.has(key))notesByAccessKey.set(key,[]);notesByAccessKey.get(key).push(note);}});};rebuildNotesByKey();
+    const payloadEntries=Array.from(payloads.values());let detailSaved=0,detailErrors=0,referenceChanged=false;const detailFailures=[];
+    if(payloadEntries.length){
+      setConfirmImportBusy(true,'Salvando detalhes...');let done=0;
+      updateBulkImportProgress({stage:'Salvando detalhes das DANFEs',block:0,totalBlocks:payloadEntries.length,confirmed:0,totalNotes:payloadEntries.length,percent:0,message:`As notas principais já estão seguras. Processando detalhes 0 de ${payloadEntries.length}.`});
+      await runWithConcurrency(payloadEntries,2,async payload=>{
+        const key=onlyDigits(payload?.chaveAcesso||payload?.identificacao?.chaveAcesso||'');let result=null;
+        try{
+          result=await saveDanfePayload(payload,{onAttempt:(attempt,maxAttempts)=>updateBulkImportProgress({stage:'Salvando detalhes das DANFEs',block:done+1,totalBlocks:payloadEntries.length,confirmed:done,totalNotes:payloadEntries.length,attempt,maxAttempts,message:`DANFE ${done+1} de ${payloadEntries.length} — tentativa ${attempt} de ${maxAttempts}`}),onRetry:(error,next,max)=>updateBulkImportProgress({stage:'Salvando detalhes das DANFEs',block:done+1,totalBlocks:payloadEntries.length,confirmed:done,totalNotes:payloadEntries.length,attempt:next,maxAttempts:max,message:error.message})});
+          detailSaved++;const linked=notesByAccessKey.get(result.key)||[];linked.forEach(note=>{if(applyDanfeReference(note,result.key,result.main))referenceChanged=true;if(note.danfeDetalhesPendentes){delete note.danfeDetalhesPendentes;referenceChanged=true;}});
+        }catch(error){detailErrors++;detailFailures.push({chave:key,erro:error?.message||String(error)});(notesByAccessKey.get(key)||[]).forEach(note=>{note.danfeDetalhesPendentes=true;referenceChanged=true;});}
+        finally{done++;if(payload){delete payload.itens;delete payload.pdfFile;delete payload.textoOriginal;delete payload.informacoesAdicionais;}updateBulkImportProgress({stage:'Salvando detalhes das DANFEs',block:done,totalBlocks:payloadEntries.length,confirmed:done,totalNotes:payloadEntries.length,percent:Math.round((done/Math.max(1,payloadEntries.length))*100),message:`Detalhes processados: ${done} de ${payloadEntries.length}. Falhas: ${detailErrors}.`});await new Promise(resolve=>setTimeout(resolve,0));}
+        return result;
+      });
+      if(referenceChanged){
+        try{
+          const detailDraft=createImportDraftFromCurrentState();
+          const referenceResult=await saveImportDraftToFirestore(detailDraft,{source:'IMPORT_DANFE_REFERENCES',keepLocal:false,onProgress:patch=>updateBulkImportProgress({...patch,title:'Atualizando referências das DANFEs'})});
+          publishedVersion=referenceResult.revision;publishedRevision=referenceResult.stateRevision;serverConfirmed=true;
+          await applyApplicationState(referenceResult.confirmedState.manifest,{loadedNotes:referenceResult.confirmedState.notes,render:true,resetNotesPage:false,syncStatus:'Notas confirmadas no Firestore'});rebuildNotesByKey();
+          lastConfirmedVersionId=publishedVersion;lastConfirmedRevision=publishedRevision;
+        }catch(detailReferenceError){
+          console.error('As notas principais foram mantidas, mas as referências de DANFE não puderam ser publicadas.',detailReferenceError);
+          detailFailures.push({chave:'REFERÊNCIAS',erro:detailReferenceError.message||String(detailReferenceError)});detailErrors++;
+          await reloadConfirmedApplicationState(publishedVersion,publishedRevision,{render:true,resetNotesPage:false,syncStatus:'Notas confirmadas · detalhes pendentes'});
+        }
+      }
+    }
+    updateBulkImportProgress({stage:'Sincronizando abas',blockText:'Conferência final',confirmed:notes.length,totalNotes:notes.length,percent:99,message:'Conferindo cards, notas, clientes e vínculos com a revisão confirmada.'});
+    const finalAudit=auditApplicationSynchronization({notesCount:notes.length,clientsCount:clients.length,stateRevision:currentStateRevision});
+    if(!finalAudit.ok)throw Object.assign(new Error('A revisão foi confirmada, mas a sincronização das abas não passou na conferência final.'),{code:'data-loss',audit:finalAudit});
+    const totalAfter=notes.length;const fileReport=pendingPreview.fileReport||lastFileProcessingReport||{totalFiles:0,processedFiles:0,errors:[]};
+    const summary=importSummaryFromCounts(count,totalBefore,totalAfter)+` | Arquivos: ${fileReport.totalFiles||rows.length} | Com erro: ${(fileReport.errors||[]).length} | Blocos conferidos: ${cloudNotesChunkCount} | Revisão: ${publishedVersion||cloudNotesActiveVersion||'—'} | Clientes: ${clients.length} | Notas vinculadas: ${finalAudit.linkedNotesCount} | DANFEs salvas: ${detailSaved} | DANFEs pendentes: ${detailErrors}`;
+    setImportSummary(source,summary);lastImportAudit={generatedAt:nowISO(),source,origem,processadas:count.processadas,importadas,count,totalBefore,totalAfter,detailSaved,detailErrors,detailFailures,fileReport,version:publishedVersion||cloudNotesActiveVersion,stateRevision:publishedRevision||currentStateRevision,jobId:importJobId,applicationAudit:finalAudit,elapsedMs:Date.now()-bulkImportStartedAt};
+    if(importJobId)await deleteBulkImportLocal(importJobId);
+    updateBulkImportProgress({stage:'Importação concluída',blockText:'Todas as abas sincronizadas',confirmed:notes.length,totalNotes:notes.length,percent:100,message:baseChanged?'IMPORTAÇÃO CONCLUÍDA E CONFIRMADA NO FIRESTORE.':'IMPORTAÇÃO CONCLUÍDA. NENHUMA NOVA NOTA PRECISOU SER GRAVADA.'});
+    pendingPreview=null;previewPage=1;document.getElementById('previewCard').style.display='none';switchView('notas');
+    if(detailErrors)toast(`${importadas} nota(s) confirmada(s). ${detailErrors} DANFE(s) ficaram pendentes para complementação.`);else toast(baseChanged?'IMPORTAÇÃO CONCLUÍDA E CONFIRMADA NO FIRESTORE.':'Nenhuma nova nota precisava ser importada.');
+    setSyncStatus(detailErrors?'Notas confirmadas · DANFEs pendentes':'Sincronizado');
+  }catch(error){
+    console.error('Erro ao confirmar importação:',error);lastCloudSaveError=error;
+    if(!serverConfirmed){restoreImportState(previousConfirmedState);synchronizeAllViewsAfterStateChange({resetNotesPage:false});}
+    else if(publishedVersion){
+      try{await reloadConfirmedApplicationState(publishedVersion,publishedRevision,{render:true,resetNotesPage:false,syncStatus:'Notas confirmadas no Firestore'});}catch(reloadError){console.error('Falha ao recarregar a revisão confirmada.',reloadError);}
+    }
+    const detailed=formatDetailedBulkError(error,{stage:error.firestoreStage||lastBulkImportContext?.stage||(baseSaved?'SINCRONIZAÇÃO DAS ABAS':'CONFIRMAÇÃO DA IMPORTAÇÃO'),path:error.firestorePath||lastBulkImportContext?.path});
+    updateBulkImportProgress({stage:serverConfirmed?'Notas confirmadas · detalhes pendentes':'Falha na sincronização',message:detailed,error:true,attempt:error?.bulkAttempt||1,maxAttempts:error?.bulkMaxAttempts||FIREBASE_MAX_RETRIES});
+    setSyncStatus(serverConfirmed?'Notas confirmadas · falha posterior':'Falha na importação');showImportSaveFailure(detailed,error,{notesAlreadySaved:serverConfirmed});
+  }finally{
+    importConfirmationInProgress=false;setConfirmImportBusy(false);stopBulkImportElapsed();stopBulkImportWatchdog();
+    bulkImportInProgress=false;bulkImportDirty=false;
+    const queued=queuedCloudSnapshot;queuedCloudSnapshot=null;clearTimeout(window._cloudSaveTimer);
+    if(queued&&serverConfirmed)setTimeout(()=>reconcileQueuedCloudSnapshot(queued),0);
+  }
+}
+
 async function loadDanfeMain(key){
   if(danfeCache.has(key)){ const cached=danfeCache.get(key); cacheSetDanfe(key,cached); return cached; }
   if(key===RENATO_REFERENCE_KEY){
@@ -4100,50 +5053,67 @@ function copyDanfeAccessKey(){
    fluxos controlados de importação/inicialização já existentes. */
 
 
+async function findRecentInterruptedImportJob(){
+  // A importação atual não depende da coleção externa livroCaixaImportJobs.
+  return null;
+}
+async function resumeDanfeDetailsFromLocal(job,local){
+  const payloads=Array.isArray(local?.danfePayloads)?local.danfePayloads:[];
+  if(!payloads.length){
+    await updateImportJob(job.jobId,{status:'NOTES_SYNCHRONIZED',danfePending:Number(job.danfePending)||0,lastError:{stage:'RECUPERAÇÃO_DANFE',message:'As notas estão sincronizadas, mas os detalhes pendentes não estavam disponíveis neste navegador.'}});
+    cloudToast('As notas da importação interrompida estão salvas. Alguns detalhes de DANFE podem precisar ser complementados novamente.');
+    return {saved:0,failed:Number(job.danfePending)||0};
+  }
+  const notesByKey=new Map();notes.forEach(note=>{const key=onlyDigits(note.chaveAcesso||'');if(key.length===44){if(!notesByKey.has(key))notesByKey.set(key,[]);notesByKey.get(key).push(note);}});
+  let saved=0,failed=0,changed=false;
+  await updateImportJob(job.jobId,{status:'SAVING_DANFE_DETAILS',danfeTotal:payloads.length,danfeSaved:0,danfePending:payloads.length});
+  await runWithConcurrency(payloads,2,async payload=>{
+    const key=onlyDigits(payload?.chaveAcesso||payload?.identificacao?.chaveAcesso||'');
+    try{
+      const result=await saveDanfePayload(payload);saved++;
+      (notesByKey.get(result.key)||[]).forEach(note=>{if(applyDanfeReference(note,result.key,result.main))changed=true;if(note.danfeDetalhesPendentes){delete note.danfeDetalhesPendentes;changed=true;}});
+    }catch(error){failed++;(notesByKey.get(key)||[]).forEach(note=>{note.danfeDetalhesPendentes=true;changed=true;});console.error('Falha ao retomar detalhe DANFE',key,error);}
+    finally{if(payload){delete payload.itens;delete payload.pdfFile;delete payload.textoOriginal;}await new Promise(resolve=>setTimeout(resolve,0));}
+  });
+  if(changed){
+    const refs=await publishVersionedNotesState({notes,clients,rules,clientLinks,source:'RECOVERY_DANFE_REFERENCES',notesCountBefore:notes.length,keepLocal:false,createJob:true});
+    await reloadConfirmedApplicationState(refs.versionId,refs.stateRevision||refs.prepared?.stateRevision||'',{render:true,resetNotesPage:false,syncStatus:'Notas sincronizadas'});
+  }
+  await updateImportJob(job.jobId,{status:'COMPLETED',completedAt:window.firebaseFns.serverTimestamp(),completedAtMs:Date.now(),danfeSaved:saved,danfePending:failed,danfeErrors:failed,lastError:failed?{stage:'RECUPERAÇÃO_DANFE',message:`${failed} detalhe(s) permaneceram pendentes.`}:''});
+  await deleteBulkImportLocal(job.jobId);
+  return {saved,failed};
+}
+async function resumeRecentBulkImportJob(){
+  const job=await findRecentInterruptedImportJob();if(!job?.jobId)return false;
+  try{
+    const baseSnap=await getBaseCloudSnapshot('Verificação de processo interrompido');const baseData=baseSnap.exists()?baseSnap.data()||{}:{};const local=await getBulkImportLocal(job.jobId);
+    bulkImportInProgress=true;bulkImportDirty=false;queuedCloudSnapshot=null;setSyncStatus('Retomando importação interrompida...');
+    if(job.newVersion&&baseData.activeNotesVersion===job.newVersion){
+      await applyApplicationState(baseData,{render:true,resetNotesPage:false,syncStatus:'Notas sincronizadas'});
+      if(local)await resumeDanfeDetailsFromLocal(job,local);else await updateImportJob(job.jobId,{status:'NOTES_SYNCHRONIZED',lastError:'',recoveredAt:window.firebaseFns.serverTimestamp()});
+      await reloadConfirmedApplicationState(baseData.activeNotesVersion,baseData.stateRevision||'',{render:true,resetNotesPage:false});finishBulkImportGuard();return true;
+    }
+    if(!local){await updateImportJob(job.jobId,{status:'FAILED',lastError:{stage:'RECUPERAÇÃO',message:'Os blocos pendentes não estavam disponíveis no armazenamento temporário deste navegador.'}});finishBulkImportGuard();cloudToast('Uma importação interrompida foi identificada, mas não pôde ser retomada. A base anterior foi preservada.');return false;}
+    const result=await publishVersionedNotesState({resumePayload:local,jobId:job.jobId,keepLocal:true,createJob:true,onProgress:patch=>{setSyncStatus(patch.stage||'Retomando importação');}});
+    await reloadConfirmedApplicationState(result.versionId,result.stateRevision,{render:true,resetNotesPage:false,syncStatus:'Notas sincronizadas'});
+    await updateImportJob(job.jobId,{status:'NOTES_SYNCHRONIZED',stateRevision:result.stateRevision,recoveredAt:window.firebaseFns.serverTimestamp(),lastError:''});
+    await resumeDanfeDetailsFromLocal({...job,newVersion:result.versionId,stateRevision:result.stateRevision,status:'SAVING_DANFE_DETAILS'},local);
+    await reloadConfirmedApplicationState(cloudNotesActiveVersion,currentStateRevision,{render:true,resetNotesPage:false});finishBulkImportGuard();cloudToast('Importação interrompida retomada e todas as abas foram sincronizadas.');return true;
+  }catch(error){console.error('Falha ao retomar a importação.',error);finishBulkImportGuard();setSyncStatus('Falha ao retomar importação');return false;}
+}
+
 /* ---------- inicialização ---------- */
 async function initApp(){
   try{
-    setSyncStatus('Carregando nuvem...');
-
-    const cloudLoaded=await loadCloudState();
-
-    if(!cloudLoaded && !cloudLoadHadError){
-      notes=[];
-      clients=[];
-      rules=rules || {
-        keywords:['LEILÃO','REMESSA','RETORNO','BONIFICAÇÃO','BONIFIC','DOAÇÃO','BRINDES','TRANSFERÊNCIA','SAÍDA COM DIFERIMENTO'],
-        sameDoc:true,
-        sameName:true
-      };
-      clientLinks={docs:{},names:{}};
-
-      await saveCloudState();
+    setSyncStatus('Carregando nuvem...');const cloudLoaded=await loadCloudState();
+    if(!cloudLoaded&&!cloudLoadHadError){
+      notes=[];clients=[];rules=rules||{keywords:['LEILÃO','REMESSA','RETORNO','BONIFICAÇÃO','BONIFIC','DOAÇÃO','BRINDES','TRANSFERÊNCIA','SAÍDA COM DIFERIMENTO'],sameDoc:true,sameName:true};clientLinks={docs:{},names:{}};
+      await saveCloudState({renderAfterSave:false});
     }
-
-    const beforeRepair=stateSignature();
-    repairClientsAndLinks({silent:true,save:false});
-    migrateRenatoNotes({silent:true,save:false,render:false});
-    if(beforeRepair!==stateSignature()) await saveCloudState();
-
-    setupAutoFilters();
-    notesPage=1;
-    notesPageSize=DEFAULT_PAGE_SIZE;
-    const initialPageSize=document.getElementById('notesPageSize');
-    if(initialPageSize) initialPageSize.value=String(DEFAULT_PAGE_SIZE);
-    renderNotes();
-    renderClientes();
-    renderRegras();
-    switchView('notas');
-    startCloudListener();
-    runRenatoReferenceSelfTest();
-
-    setSyncStatus('Sincronizado');
-
-  }catch(error){
-    console.error('Erro no initApp:', error);
-    setSyncStatus('Erro ao carregar');
-    cloudToast('Erro ao carregar dados da nuvem.');
-  }
+    repairClientsAndLinks({silent:true,save:false,render:false});migrateRenatoNotes({silent:true,save:false,render:false});validateNoteClientRelationships(notes,clients,{rebuildLinks:true});
+    setupAutoFilters();notesPage=1;notesPageSize=DEFAULT_PAGE_SIZE;const initialPageSize=document.getElementById('notesPageSize');if(initialPageSize)initialPageSize.value=String(DEFAULT_PAGE_SIZE);
+    synchronizeAllViewsAfterStateChange({resetNotesPage:true,syncStatus:'Sincronizado'});switchView('notas');startCloudListener();runRenatoReferenceSelfTest();setSyncStatus('Sincronizado');
+  }catch(error){console.error('Erro no initApp:',error);setSyncStatus('Erro ao carregar');cloudToast('Erro ao carregar dados da nuvem.');}
 }
 
 function bootApp(){
