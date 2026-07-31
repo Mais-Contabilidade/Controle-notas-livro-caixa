@@ -107,11 +107,19 @@ table{border-collapse:collapse;width:100%;}
 .summary-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px;max-width:760px;}
 .summary-card{
   position:relative;overflow:hidden;background:var(--surface);border:1px solid var(--border);
-  border-radius:var(--radius);padding:12px 14px 15px;transition:all .18s ease;
+  border-radius:var(--radius);padding:12px 14px 15px;transition:all .18s ease;cursor:pointer;
 }
 .summary-card:hover{
   background:#fbfcfb;border-color:rgba(31,138,92,.35);
   box-shadow:0 8px 20px rgba(20,24,30,.08);transform:translateY(-2px);
+}
+.summary-card.active-filter{
+  background:#fbfcfb;border-color:rgba(31,138,92,.58);
+  box-shadow:0 0 0 2px rgba(31,138,92,.09),0 6px 16px rgba(20,24,30,.06);
+}
+.summary-card.active-filter::after{height:4px;left:10px;right:10px;opacity:1;}
+.summary-card:focus-visible{
+  outline:2px solid rgba(31,138,92,.48);outline-offset:2px;
 }
 .summary-card::after{
   content:"";position:absolute;left:12px;right:12px;bottom:0;height:3px;
@@ -124,6 +132,7 @@ table{border-collapse:collapse;width:100%;}
 .summary-card.card-unnecessary::after{background:#9aa9b6;}
 .summary-card .l{font-size:10.5px;color:var(--ink-soft);text-transform:uppercase;letter-spacing:.3px;font-weight:600;}
 .summary-card .q{font-family:var(--mono);font-size:18px;font-weight:600;margin-top:5px;}
+.summary-card .percent{font-size:11px;color:var(--ink-faint);font-weight:600;margin-top:2px;line-height:1.2;}
 .summary-card .money{font-family:var(--mono);font-size:12.5px;color:var(--ink-soft);margin-top:3px;}
 .summary-card.orange .q,.summary-card.green .q{color:var(--ink);}
 
@@ -307,6 +316,8 @@ input:checked + .slider:before{transform:translateX(16px);}
 .danfe-observations{min-height:92px;white-space:pre-wrap;font-weight:500;line-height:1.35;}
 .danfe-footer-note{padding:6px 7px;font-size:8px;color:#444;text-align:right;}
 .danfe-status-note{margin-top:5px;font-size:8.5px;font-weight:700;color:#444;}
+.danfe-emitter-property{margin-top:4px;font-size:9px;font-weight:800;color:#222;line-height:1.25;}
+.danfe-property-field{grid-column:span 2;background:#fcfcfc;}
 .danfe-empty{color:#555;font-weight:500;}
 @media (max-width:760px){
   .danfe-overlay{padding:8px;}
@@ -382,6 +393,10 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
 
   .summary-card .q {
     font-size:15px;
+  }
+
+  .summary-card .percent {
+    font-size:10.5px;
   }
 
   .summary-card .money {
@@ -508,7 +523,7 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
   .danfe-products-wrap{overflow-x:auto;}
 }
 </style>
-<!-- Atualização: persistência incremental para alterações individuais; revisões completas restritas a operações em massa. -->
+<!-- Atualização: persistência incremental; extração progressiva de produtos PDF e propriedade rural por origem. -->
 </head>
 <body>
 
@@ -549,10 +564,10 @@ footer.app-footer{padding:16px;text-align:center;font-size:11px;color:var(--ink-
         <p class="page-sub">Controle de importação, conferência e lançamento na Domínio.</p>
 
         <div class="summary-grid">
-          <div class="summary-card card-total"><div class="l">Total de notas</div><div class="q" id="sum-total-q">0 notas</div><div class="money" id="sum-total-v">R$ 0,00</div></div>
-          <div class="summary-card card-pending orange"><div class="l">Não incluídas</div><div class="q" id="sum-naoinc-q">0 notas</div><div class="money" id="sum-naoinc-v">R$ 0,00</div></div>
-          <div class="summary-card card-included green"><div class="l">Incluídas</div><div class="q" id="sum-inc-q">0 notas</div><div class="money" id="sum-inc-v">R$ 0,00</div></div>
-          <div class="summary-card card-unnecessary"><div class="l">Não necessárias</div><div class="q" id="sum-naonec-q">0 notas</div><div class="money" id="sum-naonec-v">R$ 0,00</div></div>
+          <div class="summary-card card-total active-filter" data-summary-status="" role="button" tabindex="0" aria-pressed="true" title="Mostrar todos os status dentro dos demais filtros aplicados." onclick="filterByStatusCard('')" onkeydown="handleSummaryCardKeydown(event,'')"><div class="l">Total de notas</div><div class="q" id="sum-total-q">0 notas</div><div class="percent" id="sum-total-p" title="Percentual calculado sobre todas as notas encontradas pelos filtros atuais, antes da paginação.">0% do resultado</div><div class="money" id="sum-total-v">R$ 0,00</div></div>
+          <div class="summary-card card-pending orange" data-summary-status="Não incluído" role="button" tabindex="0" aria-pressed="false" title="Filtrar somente as notas com status Não incluído." onclick="filterByStatusCard('Não incluído')" onkeydown="handleSummaryCardKeydown(event,'Não incluído')"><div class="l">Não incluídas</div><div class="q" id="sum-naoinc-q">0 notas</div><div class="percent" id="sum-naoinc-p" title="Percentual calculado sobre todas as notas encontradas pelos filtros atuais, antes da paginação.">0% do total</div><div class="money" id="sum-naoinc-v">R$ 0,00</div></div>
+          <div class="summary-card card-included green" data-summary-status="Incluído" role="button" tabindex="0" aria-pressed="false" title="Filtrar somente as notas com status Incluído." onclick="filterByStatusCard('Incluído')" onkeydown="handleSummaryCardKeydown(event,'Incluído')"><div class="l">Incluídas</div><div class="q" id="sum-inc-q">0 notas</div><div class="percent" id="sum-inc-p" title="Percentual calculado sobre todas as notas encontradas pelos filtros atuais, antes da paginação.">0% do total</div><div class="money" id="sum-inc-v">R$ 0,00</div></div>
+          <div class="summary-card card-unnecessary" data-summary-status="Não necessário" role="button" tabindex="0" aria-pressed="false" title="Filtrar somente as notas com status Não necessário." onclick="filterByStatusCard('Não necessário')" onkeydown="handleSummaryCardKeydown(event,'Não necessário')"><div class="l">Não necessárias</div><div class="q" id="sum-naonec-q">0 notas</div><div class="percent" id="sum-naonec-p" title="Percentual calculado sobre todas as notas encontradas pelos filtros atuais, antes da paginação.">0% do total</div><div class="money" id="sum-naonec-v">R$ 0,00</div></div>
         </div>
 
         <div class="filters-bar">
@@ -2882,6 +2897,27 @@ function clearFilters(){
   renderNotes();
 }
 function applyFilters(){ collectFilters(); notesPage=1; renderNotes(); }
+function filterByStatusCard(status){
+  const statusSelect=document.getElementById('f-status');
+  if(!statusSelect) return;
+  const allowedStatuses=['','Não incluído','Incluído','Não necessário'];
+  statusSelect.value=allowedStatuses.includes(status)?status:'';
+  applyFilters();
+}
+function handleSummaryCardKeydown(event,status){
+  if(!event || (event.key!=='Enter' && event.key!==' ')) return;
+  event.preventDefault();
+  filterByStatusCard(status);
+}
+function updateSummaryCardActiveState(){
+  const statusSelect=document.getElementById('f-status');
+  const selectedStatus=statusSelect?statusSelect.value:'';
+  document.querySelectorAll('.summary-card[data-summary-status]').forEach(card=>{
+    const active=card.dataset.summaryStatus===selectedStatus;
+    card.classList.toggle('active-filter',active);
+    card.setAttribute('aria-pressed',active?'true':'false');
+  });
+}
 function normalizePageSize(value){
   if(value==='all') return 'all';
   const parsed=parseInt(value,10);
@@ -2965,19 +3001,63 @@ function badgeStatus(s){
   const map={'Não incluído':'naoincluido','Incluído':'incluido','Não necessário':'naonecessario'};
   return `<span class="badge ${map[s]||''}">${escapeHTML(s||'')}</span>`;
 }
-function setSummary(prefix, list){
+function formatPercent(value){
+  const numeric=Number(value);
+  if(!Number.isFinite(numeric) || numeric<=0) return '0%';
+  const rounded=Math.round(Math.max(0,numeric)*10)/10;
+  return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.',','))+'%';
+}
+function calculateStatusPercentages(total, counts){
+  const keys=['naoIncluidas','incluidas','naoNecessarias'];
+  const safeTotal=Math.max(0,Number(total)||0);
+  if(!safeTotal) return {naoIncluidas:0,incluidas:0,naoNecessarias:0};
+
+  const items=keys.map((key,index)=>{
+    const safeCount=Math.max(0,Number(counts[key])||0);
+    const exactTenths=(safeCount/safeTotal)*1000;
+    const baseTenths=Math.floor(exactTenths+Number.EPSILON);
+    return {key,index,baseTenths,remainder:exactTenths-baseTenths};
+  });
+
+  const countedTotal=keys.reduce((sum,key)=>sum+(Math.max(0,Number(counts[key])||0)),0);
+  if(countedTotal===safeTotal){
+    let remainingTenths=1000-items.reduce((sum,item)=>sum+item.baseTenths,0);
+    const byRemainder=[...items].sort((a,b)=>b.remainder-a.remainder || a.index-b.index);
+    for(let i=0;i<remainingTenths;i++) byRemainder[i%byRemainder.length].baseTenths+=1;
+  }else{
+    items.forEach(item=>{ item.baseTenths=Math.round((Math.max(0,Number(counts[item.key])||0)/safeTotal)*1000); });
+  }
+
+  return Object.fromEntries(items.map(item=>[item.key,item.baseTenths/10]));
+}
+function setSummary(prefix, list, percentual, percentContext='do total'){
   const qtd=list.length;
   const valor=list.reduce((acc,n)=>acc+(Number(n.valorTotal)||0),0);
-  document.getElementById(prefix+'-q').textContent=qtd+' nota'+(qtd===1?'':'s');
-  document.getElementById(prefix+'-v').textContent=fmtBRL(valor);
+  const quantityElement=document.getElementById(prefix+'-q');
+  const percentElement=document.getElementById(prefix+'-p');
+  const valueElement=document.getElementById(prefix+'-v');
+  if(quantityElement) quantityElement.textContent=qtd+' nota'+(qtd===1?'':'s');
+  if(percentElement) percentElement.textContent=formatPercent(percentual)+' '+percentContext;
+  if(valueElement) valueElement.textContent=fmtBRL(valor);
 }
 function renderNotes(){
   fillClientSelect();
+  updateSummaryCardActiveState();
   const list=filteredNotes();
-  setSummary('sum-total', list);
-  setSummary('sum-naoinc', list.filter(n=>n.status==='Não incluído'));
-  setSummary('sum-inc', list.filter(n=>n.status==='Incluído'));
-  setSummary('sum-naonec', list.filter(n=>n.status==='Não necessário'));
+  const totalFiltrado=list.length;
+  const naoIncluidas=list.filter(n=>n.status==='Não incluído');
+  const incluidas=list.filter(n=>n.status==='Incluído');
+  const naoNecessarias=list.filter(n=>n.status==='Não necessário');
+  const percentuais=calculateStatusPercentages(totalFiltrado,{
+    naoIncluidas:naoIncluidas.length,
+    incluidas:incluidas.length,
+    naoNecessarias:naoNecessarias.length
+  });
+
+  setSummary('sum-total',list,totalFiltrado?100:0,'do resultado');
+  setSummary('sum-naoinc',naoIncluidas,percentuais.naoIncluidas);
+  setSummary('sum-inc',incluidas,percentuais.incluidas);
+  setSummary('sum-naonec',naoNecessarias,percentuais.naoNecessarias);
 
   const pagination=paginateCollection(list,notesPage,notesPageSize);
   notesPage=pagination.page;
@@ -4645,6 +4725,353 @@ function referenceDanfePayload(){
     quantidadeItens:1,quantidadeBlocos:1,produtosEstruturados:true,itens:[item]
   });
 }
+
+/* ---------- PDF/DANFE: extração progressiva de produtos e propriedade rural ---------- */
+const PDF_PRODUCT_MAX_ITEMS=500;
+const PDF_PRODUCT_SECTION_START=/\b(?:DADOS\s+DOS\s+)?PRODUTOS?\s*(?:\/|E)?\s*SERVI[ÇC]OS\b|\bDESCRI[ÇC][ÃA]O\s+DOS\s+PRODUTOS?\s*(?:\/|E)?\s*SERVI[ÇC]OS\b/i;
+const PDF_PRODUCT_SECTION_END=/\b(?:TOTAIS?|C[ÁA]LCULO\s+DO\s+ISSQN|DADOS\s+ADICIONAIS|INFORMA[ÇC][ÕO]ES\s+COMPLEMENTARES|RESERVADO\s+AO\s+FISCO|TRANSPORTADOR|FATURA|DUPLICATAS?)\b/i;
+const PDF_PRODUCT_REJECT=/\b(?:CHAVE\s+DE\s+ACESSO|CPF\s*\/\s*CNPJ|CNPJ\s*\/\s*CPF|PROTOCOLO\s+DE\s+AUTORIZA[ÇC][ÃA]O|VALOR\s+TOTAL\s+DA\s+NOTA|DADOS\s+ADICIONAIS|RESERVADO\s+AO\s+FISCO)\b/i;
+const PDF_PRODUCT_COLUMN_ALIASES={
+  item:['ITEM','N','NUMERO'],
+  codigo:['CODIGO','COD PROD','CODIGO PRODUTO','COD PRODUTO'],
+  descricao:['DESCRICAO','DESCRICAO DO PRODUTO','DESCRICAO DO PRODUTO SERVICO','PRODUTO SERVICO'],
+  ncm:['NCM','NCM SH','CLASSIFICACAO FISCAL'],
+  cst:['CST','CSOSN','CST CSOSN'],
+  cfop:['CFOP'],
+  unidade:['UN','UND','UNID','UNIDADE'],
+  quantidade:['QTD','QTDE','QUANT','QUANTIDADE'],
+  valorUnitario:['V UNIT','VALOR UNIT','VL UNIT','VUNIT'],
+  valorTotal:['V TOTAL','VALOR TOTAL','VL TOTAL','TOTAL ITEM'],
+  baseIcms:['BC ICMS','BASE ICMS'],
+  valorIcms:['V ICMS','VALOR ICMS'],
+  aliquotaIcms:['ALIQ ICMS','ALIQUOTA ICMS'],
+  valorIpi:['V IPI','VALOR IPI']
+};
+function normalizePDFLabel(value){
+  return stripAccents(String(value||'')).toUpperCase().replace(/[^A-Z0-9]+/g,' ').replace(/\s+/g,' ').trim();
+}
+function collectPDFPositionedItems(content,pageNumber,viewport){
+  const items=(content?.items||[]).map((item,index)=>{
+    const transform=Array.isArray(item?.transform)?item.transform:[];
+    const text=safeFiscalText(item?.str||'',1000);
+    const x=Number(transform[4])||0;
+    const y=Number(transform[5])||0;
+    const width=Math.max(0,Number(item?.width)||0);
+    const height=Math.max(0.1,Math.abs(Number(item?.height)||Number(transform[3])||0));
+    return text?{text,x,y,width,height,pageNumber,order:index}:null;
+  }).filter(Boolean);
+  return {pageNumber,width:Number(viewport?.width)||0,height:Number(viewport?.height)||0,items};
+}
+function groupPDFItemsByLine(pageData){
+  const source=(pageData?.items||[]).filter(item=>String(item.text||'').trim()).slice().sort((a,b)=>b.y-a.y||a.x-b.x||a.order-b.order);
+  const heights=source.map(item=>item.height).filter(Number.isFinite).sort((a,b)=>a-b);
+  const median=heights.length?heights[Math.floor(heights.length/2)]:4;
+  const lines=[];
+  source.forEach(item=>{
+    const tolerance=Math.max(1.5,Math.min(5,Math.max(median,item.height)*0.55));
+    let line=lines.find(candidate=>Math.abs(candidate.y-item.y)<=Math.max(tolerance,candidate.tolerance));
+    if(!line){line={pageNumber:pageData.pageNumber,y:item.y,height:item.height,tolerance,items:[]};lines.push(line);}
+    line.items.push(item);
+    line.y=(line.y*(line.items.length-1)+item.y)/line.items.length;
+    line.height=Math.max(line.height,item.height);
+    line.tolerance=Math.max(line.tolerance,tolerance);
+  });
+  return lines.sort((a,b)=>b.y-a.y).map(line=>{
+    line.items.sort((a,b)=>a.x-b.x||a.order-b.order);
+    line.xMin=line.items.length?line.items[0].x:0;
+    line.xMax=line.items.reduce((max,item)=>Math.max(max,item.x+item.width),line.xMin);
+    line.text=line.items.map(item=>String(item.text||'').trim()).filter(Boolean).join(' ').replace(/\s+/g,' ').trim();
+    return line;
+  });
+}
+function allPDFPositionedLines(positionedPages){
+  return (positionedPages||[]).flatMap(page=>groupPDFItemsByLine(page)).sort((a,b)=>a.pageNumber-b.pageNumber||b.y-a.y);
+}
+function isPDFProductSectionStart(text){return PDF_PRODUCT_SECTION_START.test(normalizePDFLabel(text));}
+function isPDFProductSectionEnd(text){return PDF_PRODUCT_SECTION_END.test(normalizePDFLabel(text));}
+function pdfColumnFromLabel(value){
+  const normalized=normalizePDFLabel(value);
+  if(!normalized)return '';
+  for(const [column,aliases] of Object.entries(PDF_PRODUCT_COLUMN_ALIASES)){
+    if(aliases.some(alias=>normalized===alias || normalized.startsWith(alias+' ') || (alias.length>4&&normalized.includes(alias)))) return column;
+  }
+  return '';
+}
+function pdfHeaderCandidates(line){
+  const items=line?.items||[];const candidates=[];
+  for(let i=0;i<items.length;i++){
+    for(let size=1;size<=3&&i+size<=items.length;size++){
+      const slice=items.slice(i,i+size);const text=slice.map(item=>item.text).join(' ');
+      candidates.push({text,x:slice[0].x,width:(slice[slice.length-1].x+slice[slice.length-1].width)-slice[0].x});
+    }
+  }
+  return candidates;
+}
+function detectPDFProductColumns(lines,startIndex=0){
+  const matches={};let headerEnd=startIndex-1;
+  for(let i=startIndex;i<Math.min(lines.length,startIndex+9);i++){
+    const line=lines[i];const lineMatches=[];const lineColumns=new Set();
+    pdfHeaderCandidates(line).forEach(candidate=>{const column=pdfColumnFromLabel(candidate.text);if(column){lineMatches.push({column,candidate});lineColumns.add(column);}});
+    const isHeaderLine=lineColumns.size>=2 || (i===startIndex&&lineColumns.size>=1);
+    if(!isHeaderLine){if(Object.keys(matches).length>=3)break;continue;}
+    lineMatches.forEach(({column,candidate})=>{if(!matches[column]||candidate.text.length>matches[column].text.length)matches[column]={...candidate,text:candidate.text,lineIndex:i};});
+    headerEnd=i;
+    if(Object.keys(matches).length>=6 && i>startIndex)break;
+  }
+  const entries=Object.entries(matches).map(([name,value])=>({name,x:value.x,width:value.width||0})).sort((a,b)=>a.x-b.x);
+  if(entries.length<3 || (!matches.descricao && !matches.codigo))return null;
+  const columns={};
+  entries.forEach((entry,index)=>{
+    const previous=entries[index-1];const next=entries[index+1];
+    columns[entry.name]={x:entry.x,left:previous?(previous.x+entry.x)/2:-Infinity,right:next?(entry.x+next.x)/2:Infinity};
+  });
+  return {columns,headerEnd,confidence:entries.length};
+}
+function looksLikePDFProductHeader(line){
+  const columns=new Set(pdfHeaderCandidates(line).map(candidate=>pdfColumnFromLabel(candidate.text)).filter(Boolean));
+  return columns.size>=3 || (columns.has('descricao')&&(columns.has('codigo')||columns.has('ncm')||columns.has('cfop')));
+}
+function findPDFProductTables(positionedPages){
+  const tables=[];
+  (positionedPages||[]).forEach(page=>{
+    const lines=groupPDFItemsByLine(page);if(!lines.length)return;
+    let sectionStart=lines.findIndex(line=>isPDFProductSectionStart(line.text));
+    const headerStarts=[];
+    lines.forEach((line,index)=>{if(looksLikePDFProductHeader(line))headerStarts.push(index);});
+    if(sectionStart<0 && !headerStarts.length)return;
+    const firstHeader=headerStarts.find(index=>sectionStart<0||index>=sectionStart)??headerStarts[0]??Math.max(0,sectionStart+1);
+    const detected=detectPDFProductColumns(lines,firstHeader);
+    if(!detected)return;
+    let end=lines.length;
+    for(let i=detected.headerEnd+1;i<lines.length;i++){if(isPDFProductSectionEnd(lines[i].text)){end=i;break;}}
+    tables.push({pageNumber:page.pageNumber,pageWidth:page.width||0,lines,columns:detected.columns,dataStart:detected.headerEnd+1,dataEnd:end});
+  });
+  return tables;
+}
+function assignPDFLineToColumns(line,columns){
+  const cells={};
+  (line?.items||[]).forEach(item=>{
+    const center=item.x+(item.width||0)/2;let selected='';let distance=Infinity;
+    for(const [name,column] of Object.entries(columns||{})){
+      if(center>=column.left&&center<column.right){selected=name;break;}
+      const d=Math.abs(center-column.x);if(d<distance){distance=d;selected=name;}
+    }
+    if(selected)cells[selected]=[cells[selected],item.text].filter(Boolean).join(' ').replace(/\s+/g,' ').trim();
+  });
+  return cells;
+}
+function pdfCleanDescription(value){
+  return safeFiscalText(value,800).replace(/^(?:DESCRI[ÇC][ÃA]O(?:\s+DO\s+PRODUTO(?:\s*\/\s*SERVI[ÇC]O)?)?|PRODUTO\s*\/\s*SERVI[ÇC]O)\s*/i,'').replace(/\s+/g,' ').trim();
+}
+function pdfOptionalDigits(value,length){const digits=onlyDigits(value||'');return digits.length===length?digits:'';}
+function pdfOptionalNonNegative(value){const parsed=parseBRLValue(value);return parsed===null||!Number.isFinite(parsed)||parsed<0?undefined:parsed;}
+function pdfProductFromCells(cells,meta={}){
+  const icms=compactObject({CST:safeFiscalText(cells.cst,12),vBC:pdfOptionalNonNegative(cells.baseIcms),vICMS:pdfOptionalNonNegative(cells.valorIcms),pICMS:pdfOptionalNonNegative(cells.aliquotaIcms)});
+  const ipi=compactObject({vIPI:pdfOptionalNonNegative(cells.valorIpi)});
+  return {
+    item:parseInt(onlyDigits(cells.item||''),10)||undefined,codigo:safeFiscalText(cells.codigo,80),descricao:pdfCleanDescription(cells.descricao),
+    ncm:pdfOptionalDigits(cells.ncm,8),cfop:pdfOptionalDigits(cells.cfop,4),unidadeComercial:safeFiscalText(cells.unidade,16),
+    quantidadeComercial:pdfOptionalNonNegative(cells.quantidade),valorUnitarioComercial:pdfOptionalNonNegative(cells.valorUnitario),valorProduto:pdfOptionalNonNegative(cells.valorTotal),
+    tributos:compactObject({icms,ipi}),_pdfPage:meta.pageNumber||0,_pdfMethod:meta.method||'',_insideProductTable:!!meta.insideTable
+  };
+}
+function pdfProductEvidence(item){
+  const desc=pdfCleanDescription(item?.descricao);const normalized=normalizePDFLabel(desc);let score=0;
+  if(desc.length>=3)score+=3;
+  if(item?.codigo&&/[A-Z0-9]/i.test(item.codigo))score+=1;
+  if(pdfOptionalDigits(item?.ncm,8))score+=2;
+  if(pdfOptionalDigits(item?.cfop,4))score+=2;
+  if(item?.unidadeComercial&&/^[A-ZÀ-Ú]{1,10}$/i.test(String(item.unidadeComercial).trim()))score+=1;
+  if(Number.isFinite(Number(item?.quantidadeComercial))&&Number(item.quantidadeComercial)>=0)score+=1;
+  if(Number.isFinite(Number(item?.valorUnitarioComercial))&&Number(item.valorUnitarioComercial)>=0)score+=1;
+  if(Number.isFinite(Number(item?.valorProduto))&&Number(item.valorProduto)>=0)score+=2;
+  if(item?._insideProductTable)score+=2;
+  const q=Number(item?.quantidadeComercial),u=Number(item?.valorUnitarioComercial),t=Number(item?.valorProduto);
+  if(Number.isFinite(q)&&Number.isFinite(u)&&Number.isFinite(t)&&q>=0&&u>=0&&t>=0){const tolerance=Math.max(.05,Math.abs(t)*.035);if(Math.abs(q*u-t)<=tolerance)score+=2;else score-=1;}
+  if(PDF_PRODUCT_REJECT.test(desc)||PDF_PRODUCT_SECTION_END.test(normalized)||PDF_PRODUCT_SECTION_START.test(normalized))score-=8;
+  if(/^\d+(?:[.,]\d+)?$/.test(desc)||normalized.length<3)score-=5;
+  return score;
+}
+function validatePDFProductItem(item){
+  if(!item)return null;
+  const output={...item,descricao:pdfCleanDescription(item.descricao),codigo:safeFiscalText(item.codigo,80),unidadeComercial:safeFiscalText(item.unidadeComercial,16)};
+  if(!output.descricao||output.descricao.length<3)return null;
+  output.ncm=pdfOptionalDigits(output.ncm,8);output.cfop=pdfOptionalDigits(output.cfop,4);
+  ['quantidadeComercial','valorUnitarioComercial','valorProduto'].forEach(field=>{const value=pdfOptionalNonNegative(output[field]);if(value===undefined)delete output[field];else output[field]=value;});
+  const tax=itemPrimaryTax(output);if(tax.bc!==undefined&&Number(tax.bc)<0)return null;if(tax.icms!==undefined&&Number(tax.icms)<0)return null;if(tax.ipi!==undefined&&Number(tax.ipi)<0)return null;
+  const hasSupporting=!!(output.codigo||output.ncm||output.cfop||(output.quantidadeComercial!==undefined&&(output.valorUnitarioComercial!==undefined||output.valorProduto!==undefined))||output.valorProduto!==undefined);
+  if(!hasSupporting||pdfProductEvidence(output)<5)return null;
+  return output;
+}
+function appendPDFProductDescription(item,text){
+  const addition=pdfCleanDescription(text);if(!item||!addition||looksLikePDFProductHeader({items:[{text:addition,x:0,width:1}]}))return;
+  const current=String(item.descricao||'').trim();if(!current){item.descricao=addition;return;}
+  const nc=normalizePDFLabel(current),na=normalizePDFLabel(addition);if(!na||nc.includes(na))return;
+  item.descricao=(current+' '+addition).replace(/\s+/g,' ').trim().slice(0,800);
+}
+function lineHasStrongPDFProductNumbers(cells){
+  return ['ncm','cfop','quantidade','valorUnitario','valorTotal','baseIcms','valorIcms','valorIpi'].some(key=>String(cells?.[key]||'').trim());
+}
+function parsePDFProductsByPosition(positionedPages){
+  const found=[];
+  findPDFProductTables(positionedPages).forEach(table=>{
+    let current=null;
+    for(let index=table.dataStart;index<table.dataEnd&&found.length<PDF_PRODUCT_MAX_ITEMS;index++){
+      const line=table.lines[index];if(!line?.text||looksLikePDFProductHeader(line)||isPDFProductSectionStart(line.text)||isPDFProductSectionEnd(line.text))continue;
+      const cells=assignPDFLineToColumns(line,table.columns);
+      const candidate=pdfProductFromCells(cells,{pageNumber:table.pageNumber,method:'POSICAO',insideTable:true});
+      const validated=validatePDFProductItem(candidate);
+      if(validated){found.push(validated);current=validated;continue;}
+      const continuation=cells.descricao||(!lineHasStrongPDFProductNumbers(cells)?line.text:'');
+      if(current&&continuation&&!PDF_PRODUCT_REJECT.test(continuation))appendPDFProductDescription(current,continuation);
+    }
+  });
+  return found.map(validatePDFProductItem).filter(Boolean);
+}
+function parsePDFProductLineFlexible(lineText,meta={}){
+  const text=String(lineText||'').replace(/\bR\$\b/gi,' ').replace(/\s+/g,' ').trim();
+  if(!text||PDF_PRODUCT_REJECT.test(text)||isPDFProductSectionStart(text)||isPDFProductSectionEnd(text))return null;
+  const rawTokens=text.split(/\s+/).filter(Boolean);if(rawTokens.length<3)return null;
+  const tokens=rawTokens.filter(token=>!/^R\$$/i.test(token));
+  let cursor=0,itemNumber;
+  if(/^\d{1,3}$/.test(tokens[0])&&tokens.length>3){itemNumber=parseInt(tokens[0],10);cursor=1;}
+  const code=tokens[cursor]||'';if(!/[A-Z0-9]/i.test(code))return null;
+  const ncmIndex=tokens.findIndex((token,index)=>index>cursor&&onlyDigits(token).length===8);
+  let cfopIndex=tokens.findIndex((token,index)=>index>cursor&&onlyDigits(token).length===4&&/^[12567]/.test(onlyDigits(token)));
+  if(cfopIndex<0&&ncmIndex>=0)cfopIndex=tokens.findIndex((token,index)=>index>ncmIndex&&onlyDigits(token).length===4);
+  let unitIndex=-1;
+  const afterTax=Math.max(cursor+1,ncmIndex+1,cfopIndex+1);
+  for(let index=afterTax;index<tokens.length;index++){if(/^[A-ZÀ-Ú]{1,8}$/i.test(tokens[index])&&!/^(ICMS|IPI|NCM|CFOP|CST)$/i.test(tokens[index])){unitIndex=index;break;}}
+  let descriptionEnd=[ncmIndex,cfopIndex,unitIndex].filter(index=>index>cursor).sort((a,b)=>a-b)[0];
+  if(descriptionEnd===undefined){
+    const numericTail=[];for(let index=tokens.length-1;index>cursor;index--){if(parseBRLValue(tokens[index])!==null)numericTail.unshift(index);else if(numericTail.length)break;}
+    descriptionEnd=numericTail.length?numericTail[0]:tokens.length;
+  }
+  const description=pdfCleanDescription(tokens.slice(cursor+1,descriptionEnd).join(' '));
+  const numberStart=unitIndex>=0?unitIndex+1:Math.max(descriptionEnd,cfopIndex+1,ncmIndex+1);
+  const numbers=tokens.slice(numberStart).map(token=>parseBRLValue(token)).filter(value=>value!==null&&value>=0);
+  const cells={item:itemNumber,codigo:code,descricao:description,ncm:ncmIndex>=0?tokens[ncmIndex]:'',cst:(ncmIndex>=0&&cfopIndex>ncmIndex+1)?tokens.slice(ncmIndex+1,cfopIndex).join(' '):'',cfop:cfopIndex>=0?tokens[cfopIndex]:'',unidade:unitIndex>=0?tokens[unitIndex]:'',quantidade:numbers[0],valorUnitario:numbers.length>=3?numbers[1]:undefined,valorTotal:numbers.length>=3?numbers[2]:(numbers.length===2?numbers[1]:(numbers.length===1?numbers[0]:undefined))};
+  return validatePDFProductItem(pdfProductFromCells(cells,{...meta,insideTable:true}));
+}
+function parsePDFProductsByLines(positionedPages){
+  const lines=allPDFPositionedLines(positionedPages);const found=[];let inside=false,current=null;
+  for(const line of lines){
+    if(isPDFProductSectionStart(line.text)){inside=true;current=null;continue;}
+    if(inside&&isPDFProductSectionEnd(line.text)){inside=false;current=null;continue;}
+    if(!inside||looksLikePDFProductHeader(line))continue;
+    const item=parsePDFProductLineFlexible(line.text,{pageNumber:line.pageNumber,method:'LINHAS'});
+    if(item){found.push(item);current=item;continue;}
+    if(current&&!PDF_PRODUCT_REJECT.test(line.text)&&!/\d{8}\s+\d{2,4}\s+\d{4}/.test(line.text))appendPDFProductDescription(current,line.text);
+    if(found.length>=PDF_PRODUCT_MAX_ITEMS)break;
+  }
+  return found.map(validatePDFProductItem).filter(Boolean);
+}
+function parsePDFProductsTextFlexible(text){
+  const normalized=String(text||'').replace(/\r/g,'\n');const start=normalized.search(PDF_PRODUCT_SECTION_START);if(start<0)return [];
+  const tail=normalized.slice(start);const end=tail.search(PDF_PRODUCT_SECTION_END);const block=(end>0?tail.slice(0,end):tail).slice(0,120000);
+  const prepared=block.replace(/\s+(?=\d{1,3}\s+[A-Z0-9._\/-]{1,40}\s+)/g,'\n').split(/\n+/).map(value=>value.trim()).filter(Boolean);
+  const found=[];let current=null;
+  prepared.forEach(line=>{
+    if(looksLikePDFProductHeader({items:line.split(/\s+/).map((part,index)=>({text:part,x:index,width:1}))}))return;
+    const item=parsePDFProductLineFlexible(line,{method:'TEXTO'});
+    if(item){found.push(item);current=item;}
+    else if(current&&line.length<500&&!PDF_PRODUCT_REJECT.test(line))appendPDFProductDescription(current,line);
+  });
+  return found.slice(0,PDF_PRODUCT_MAX_ITEMS).map(validatePDFProductItem).filter(Boolean);
+}
+function areSamePDFProduct(a,b){
+  const codeA=normalizePDFLabel(a?.codigo),codeB=normalizePDFLabel(b?.codigo);const descA=normalizePDFLabel(a?.descricao),descB=normalizePDFLabel(b?.descricao);
+  const qtyA=Number(a?.quantidadeComercial),qtyB=Number(b?.quantidadeComercial),totalA=Number(a?.valorProduto),totalB=Number(b?.valorProduto);
+  const sameQty=(!Number.isFinite(qtyA)||!Number.isFinite(qtyB))?true:Math.abs(qtyA-qtyB)<1e-6;
+  const sameTotal=(!Number.isFinite(totalA)||!Number.isFinite(totalB))?true:Math.abs(totalA-totalB)<=Math.max(.05,Math.abs(totalA)*.005);
+  const descSimilar=!!descA&&!!descB&&(descA===descB||descA.includes(descB)||descB.includes(descA));
+  if(codeA&&codeB&&codeA===codeB&&descSimilar&&sameQty&&sameTotal)return true;
+  return descA===descB&&sameQty&&sameTotal&&!!descA;
+}
+function mergePDFProductObjects(primary,secondary){
+  const richer=(a,b)=>{if(a===undefined||a===null||a==='')return b;if(typeof a==='string'&&typeof b==='string'&&b.length>a.length)return b;return a;};
+  const merged={...secondary,...primary};
+  ['codigo','descricao','ncm','cfop','unidadeComercial','quantidadeComercial','valorUnitarioComercial','valorProduto'].forEach(field=>{merged[field]=richer(primary?.[field],secondary?.[field]);});
+  merged.tributos=compactObject({...(secondary?.tributos||{}),...(primary?.tributos||{}),icms:{...(secondary?.tributos?.icms||{}),...(primary?.tributos?.icms||{})},ipi:{...(secondary?.tributos?.ipi||{}),...(primary?.tributos?.ipi||{})}});
+  return merged;
+}
+function mergePDFProductResults(...lists){
+  const merged=[];
+  lists.flat().forEach(raw=>{
+    const item=validatePDFProductItem(raw);if(!item)return;
+    const index=merged.findIndex(existing=>areSamePDFProduct(existing,item));
+    if(index>=0)merged[index]=mergePDFProductObjects(merged[index],item);else if(merged.length<PDF_PRODUCT_MAX_ITEMS)merged.push(item);
+  });
+  return merged.map((item,index)=>{const clean=compactObject({...item,item:item.item||index+1});return clean||null;}).filter(Boolean);
+}
+function extractPDFProductsProgressively(text,positionedPages){
+  const positioned=parsePDFProductsByPosition(positionedPages);
+  const reconstructed=parsePDFProductsByLines(positionedPages);
+  const flexible=parsePDFProductsTextFlexible(text);
+  const strict=parseReliablePDFProducts(text);
+  const items=mergePDFProductResults(positioned,reconstructed,flexible,strict);
+  const method=positioned.length?'POSIÇÃO':(reconstructed.length?'LINHAS':(flexible.length?'TEXTO FLEXÍVEL':(strict.length?'FALLBACK':'NÃO IDENTIFICADO')));
+  return {items,method,counts:{positioned:positioned.length,reconstructed:reconstructed.length,flexible:flexible.length,strict:strict.length}};
+}
+function extractPDFPartyBlocks(positionedPages){
+  const lines=allPDFPositionedLines(positionedPages);let emitStart=-1,destStart=-1,afterDest=lines.length;
+  lines.forEach((line,index)=>{
+    const normalized=normalizePDFLabel(line.text);
+    if(emitStart<0&&normalized==='EMITENTE')emitStart=index;
+    if(destStart<0&&/^(DESTINATARIO|DESTINATARIO REMETENTE)/.test(normalized))destStart=index;
+  });
+  if(destStart>=0){for(let index=destStart+1;index<lines.length;index++){if(/^(CALCULO DO IMPOSTO|DADOS DOS PRODUTOS|PRODUTOS SERVICOS|TOTAIS)/.test(normalizePDFLabel(lines[index].text))){afterDest=index;break;}}}
+  const emitente=emitStart>=0&&destStart>emitStart?lines.slice(emitStart+1,destStart).map(line=>line.text).join(' '):'';
+  const destinatario=destStart>=0?lines.slice(destStart+1,afterDest).map(line=>line.text).join(' '):'';
+  return {emitente:safeFiscalText(emitente,4000),destinatario:safeFiscalText(destinatario,4000)};
+}
+function normalizeRuralPropertyMarker(value){
+  return String(value||'').replace(/^FAZ\.?(?=\s|$)/i,'FAZENDA').replace(/^ESTANCIA\b/i,'ESTÂNCIA').replace(/^SITIO\b/i,'SÍTIO').replace(/^CHACARA\b/i,'CHÁCARA');
+}
+function extractRuralPropertyName(value){
+  const text=upperText(value||'').replace(/\s+/g,' ').trim();if(!text)return '';
+  const match=text.match(/\b(FAZENDA|FAZ\.?|EST[ÂA]NCIA|S[ÍI]TIO|CH[ÁA]CARA)\b/i);if(!match)return '';
+  let candidate=text.slice(match.index).slice(0,180);
+  const stops=[/,/,/;/,/\bS\s*\/\s*N\b/i,/\bSN\b/i,/\bZONA\s+RURAL\b/i,/\bRODOVIA\b/i,/\bROD\.?\b/i,/\bESTRADA\b/i,/\bLINHA\b/i,/\bKM\b/i,/\bCEP\b/i,/\bBAIRRO\b/i,/\bMUNIC[ÍI]PIO\b/i,/\bCIDADE\b/i,/\bUF\b/i,/\bFONE\b/i,/\bTELEFONE\b/i,/\b\d{5}-?\d{3}\b/,/\s+-\s+(?=[A-ZÀ-Ú]{2,}|\d)/];
+  let cut=candidate.length;stops.forEach(pattern=>{const found=candidate.search(pattern);if(found>0&&found<cut)cut=found;});candidate=candidate.slice(0,cut).replace(/[.\-\s]+$/,'').trim();
+  candidate=normalizeRuralPropertyMarker(candidate).replace(/\s+/g,' ').trim();
+  const normalized=normalizePDFLabel(candidate);const words=normalized.split(' ').filter(Boolean);
+  if(words.length<2||/^(FAZENDA|ESTANCIA|SITIO|CHACARA)$/.test(normalized))return '';
+  if(/\b(?:ZONA RURAL|CEP|MUNICIPIO|BAIRRO|TELEFONE)\b/.test(normalized))return '';
+  return candidate.slice(0,100);
+}
+function cleanDanfePartyDisplayName(value){
+  const raw=upperText(value||'');if(!raw)return '';
+  const cleaned=cleanClientName(raw);return cleaned||raw;
+}
+function resolveDanfeClientSide(note,main=null){
+  if(note?.origem==='Emitente')return 'emit';
+  if(note?.origem==='Destinatário')return 'dest';
+  const client=clients.find(item=>item.id===note?.clienteId);if(!client)return '';
+  const clientDoc=validDocKey(client.docKey||client.doc);if(!clientDoc)return '';
+  const emit=main?.emitente||{},dest=main?.destinatario||{};
+  const emitDoc=validDocKey(emit.cpfCnpj||note?.emitenteDocKey||note?.emitenteDoc);
+  const destDoc=validDocKey(dest.cpfCnpj||note?.destinatarioDocKey||note?.destinatarioDoc);
+  const emitMatch=emitDoc===clientDoc,destMatch=destDoc===clientDoc;
+  if(emitMatch&&!destMatch)return 'emit';if(destMatch&&!emitMatch)return 'dest';return '';
+}
+function resolveDanfeClientProperty(note,main,side){
+  if(!side)return '';
+  const party=side==='emit'?(main?.emitente||{}):(main?.destinatario||{});
+  const noteName=side==='emit'?note?.emitente:note?.destinatario;
+  const source=String(main?.fonte||note?.danfeFonte||'').toUpperCase();
+  const client=clients.find(item=>item.id===note?.clienteId);
+  const candidates=[];
+  if(source==='XML')candidates.push(party?.endereco?.logradouro,party?.endereco?.complemento,party?.propriedadeRural);
+  candidates.push(party?.blocoOriginal,party?.propriedadeRural);
+  candidates.push(party?.endereco?.logradouro,party?.endereco?.complemento);
+  candidates.push(party?.nomeOriginal,noteName);
+  if(client)candidates.push(client.enderecoExtraido);
+  for(const candidate of candidates){const property=extractRuralPropertyName(candidate);if(property)return property;}
+  return '';
+}
+function danfePropertyField(property){return property?danfeField('Propriedade rural',property,'danfe-property-field'):'';}
+
 function parseReliablePDFProducts(text){
   const normalized=String(text||'').replace(/\s+/g,' ').trim();
   const start=normalized.search(/DADOS DOS PRODUTOS\s*\/\s*SERVI[ÇC]OS/i);
@@ -4668,18 +5095,24 @@ function parseReliablePDFProducts(text){
   }
   return items;
 }
-function buildCompleteDanfeDataFromPDF(text,file,row){
+function buildCompleteDanfeDataFromPDF(text,file,row,positionedPages=[]){
   const key=onlyDigits(row.chaveAcesso||'');
   if(key===RENATO_REFERENCE_KEY){
     const data=referenceDanfePayload();
-    data.fonte='PDF'; data.nomeArquivo=file.name; data.importadoEm=nowISO(); data.pdfFile=file; data.pdfOriginalPendente=true;
+    data.fonte='PDF'; data.nomeArquivo=file.name; data.importadoEm=nowISO(); data.pdfFile=file; data.pdfOriginalPendente=true;data.pdfTextoEstruturado=true;
     return data;
   }
-  const reliableItems=parseReliablePDFProducts(text);
-  const data=compactObject({versaoEstrutura:DANFE_VERSION,chaveAcesso:key,fonte:'PDF',nomeArquivo:file.name,importadoEm:nowISO(),
+  const extraction=extractPDFProductsProgressively(text,positionedPages);
+  const reliableItems=extraction.items;
+  const blocks=extractPDFPartyBlocks(positionedPages);
+  const emitOriginal=blocks.emitente||row.emitente||'';const destOriginal=blocks.destinatario||row.destinatario||'';
+  const emitProperty=extractRuralPropertyName(blocks.emitente)||extractRuralPropertyName(row.emitente);
+  const destProperty=extractRuralPropertyName(blocks.destinatario)||extractRuralPropertyName(row.destinatario);
+  const hasStructuredText=!!String(text||'').replace(/\s/g,'');
+  const data=compactObject({versaoEstrutura:DANFE_VERSION,chaveAcesso:key,fonte:'PDF',nomeArquivo:file.name,importadoEm:nowISO(),pdfTextoEstruturado:hasStructuredText,produtosMetodo:extraction.method,
     identificacao:{chaveAcesso:key,numeroNota:row.notaNumero,serie:row.serie,dataHoraEmissao:row.dataEmissao,naturezaOperacao:row.naturezaOperacao,tipoOperacao:row.tipo==='Saída'?'1':'0',protocoloAutorizacao:row.protocoloAutorizacao},
-    emitente:{nome:row.emitente,cpfCnpj:validDocKey(row.emitenteDocKey||row.emitenteDoc),ie:row.emitenteIE,endereco:{municipio:row.emitenteMun,uf:row.emitenteUF}},
-    destinatario:{nome:row.destinatario,cpfCnpj:validDocKey(row.destinatarioDocKey||row.destinatarioDoc),ie:row.destinatarioIE,endereco:{municipio:row.destinatarioMun,uf:row.destinatarioUF}},
+    emitente:{nome:cleanDanfePartyDisplayName(row.emitente),nomeOriginal:emitOriginal,blocoOriginal:blocks.emitente,propriedadeRural:emitProperty,cpfCnpj:validDocKey(row.emitenteDocKey||row.emitenteDoc),ie:row.emitenteIE,endereco:{municipio:row.emitenteMun,uf:row.emitenteUF}},
+    destinatario:{nome:cleanDanfePartyDisplayName(row.destinatario),nomeOriginal:destOriginal,blocoOriginal:blocks.destinatario,propriedadeRural:destProperty,cpfCnpj:validDocKey(row.destinatarioDocKey||row.destinatarioDoc),ie:row.destinatarioIE,endereco:{municipio:row.destinatarioMun,uf:row.destinatarioUF}},
     totais:{icmsTotais:{vBC:row.baseCalculoICMS,vICMS:row.valorICMS,vNF:row.valorTotal}},informacoesAdicionais:{complementares:row.observacoes},
     quantidadeItens:reliableItems.length,quantidadeBlocos:Math.ceil(reliableItems.length/DANFE_BLOCK_SIZE),produtosEstruturados:reliableItems.length>0,itens:reliableItems,pdfFile:file,pdfOriginalPendente:true
   })||{};
@@ -4717,22 +5150,24 @@ async function handlePDFFiles(files){
   const errors=[];lastFileProcessingReport={totalFiles:files.length,processedFiles:0,errors};
   status.textContent=`Processando 0 de ${files.length} PDF...`;
   const rows=await processFilesWithConcurrency(files,2,async file=>{
-    let buffer=null,pdf=null,page=null,content=null;
+    let buffer=null,pdf=null,page=null,content=null,positionedPages=[];
     try{
       buffer=await file.arrayBuffer();pdf=await pdfjsLib.getDocument({data:buffer}).promise;let pdfText='';
       for(let pageNumber=1;pageNumber<=pdf.numPages;pageNumber++){
-        page=await pdf.getPage(pageNumber);content=await page.getTextContent();pdfText+=content.items.map(item=>item.str).join(' ')+'\n';
+        page=await pdf.getPage(pageNumber);content=await page.getTextContent();const viewport=page.getViewport({scale:1});
+        const positioned=collectPDFPositionedItems(content,pageNumber,viewport);positionedPages.push(positioned);
+        pdfText+=positioned.items.map(item=>item.text).join(' ')+'\n';
         if(page?.cleanup)page.cleanup();page=null;content=null;await new Promise(resolve=>setTimeout(resolve,0));
       }
       const row=parsePDFText(pdfText,file.name);if(!row)throw new Error('Não foi possível identificar os dados mínimos do PDF.');
-      const data=buildCompleteDanfeDataFromPDF(pdfText,file,row);
+      const data=buildCompleteDanfeDataFromPDF(pdfText,file,row,positionedPages);
       delete data.pdfFile;delete data.pdfOriginalPendente;
       row._danfePending=data;row.danfeRef=onlyDigits(row.chaveAcesso);row.danfeFonte='PDF';row.danfeDetalhesDisponiveis=!!data.produtosEstruturados;row.danfePossuiPDF=false;row.danfeQuantidadeItens=data.quantidadeItens||0;
-      pdfText='';return row;
+      pdfText='';positionedPages.length=0;return row;
     }finally{
       try{if(page?.cleanup)page.cleanup();}catch(error){}
       try{if(pdf?.destroy)await pdf.destroy();}catch(error){}
-      content=null;page=null;pdf=null;buffer=null;
+      if(positionedPages)positionedPages.length=0;content=null;page=null;pdf=null;buffer=null;
     }
   },(done,total,file)=>{lastFileProcessingReport.processedFiles=done;status.textContent=`Processando PDF ${done} de ${total}${file?.name?` — ${file.name}`:''}`;},(error,file)=>errors.push({arquivo:file?.name||'PDF sem nome',motivo:error?.message||String(error)}));
   status.textContent=`${rows.length} arquivo(s) processado(s) de ${files.length}${errors.length?` · ${errors.length} arquivo(s) com erro`:''}. Revise a prévia.`;
@@ -4754,15 +5189,28 @@ function cacheSetDanfe(key,value){
     danfeCache.delete(oldest);
   }
 }
+function mergeDanfePartyMissing(existingParty={},incomingParty={}){
+  const existingAddress=existingParty?.endereco||{},incomingAddress=incomingParty?.endereco||{};
+  const merged={...incomingParty,...existingParty,endereco:{...incomingAddress,...existingAddress}};
+  ['propriedadeRural','blocoOriginal','nomeOriginal'].forEach(field=>{if(!merged[field]&&incomingParty?.[field])merged[field]=incomingParty[field];});
+  return compactObject(merged)||{};
+}
 function mergeDanfeMain(existing,incoming){
-  if(!existing) return incoming;
+  if(!existing)return incoming;
   const existingXml=String(existing.fonte||'').toUpperCase()==='XML';
   const incomingXml=String(incoming.fonte||'').toUpperCase()==='XML';
-  if(existingXml && !incomingXml){
-    return compactObject({...existing,pdfOriginal:incoming.pdfOriginal||existing.pdfOriginal,danfeAtualizadoEm:nowISO(),nomeArquivoPdf:incoming.nomeArquivo||existing.nomeArquivoPdf})||existing;
+  if(existingXml&&!incomingXml){
+    const canComplementProducts=!Number(existing.quantidadeItens||0)&&!!incoming.produtosEstruturados&&Number(incoming.quantidadeItens||0)>0;
+    const complemented={...existing,
+      emitente:mergeDanfePartyMissing(existing.emitente,incoming.emitente),destinatario:mergeDanfePartyMissing(existing.destinatario,incoming.destinatario),
+      pdfOriginal:incoming.pdfOriginal||existing.pdfOriginal,nomeArquivoPdf:incoming.nomeArquivo||existing.nomeArquivoPdf,pdfTextoEstruturado:incoming.pdfTextoEstruturado??existing.pdfTextoEstruturado,
+      danfeAtualizadoEm:nowISO()
+    };
+    if(canComplementProducts){complemented.quantidadeItens=incoming.quantidadeItens;complemented.quantidadeBlocos=incoming.quantidadeBlocos;complemented.produtosEstruturados=true;complemented.produtosFonte=incoming.fonte||'PDF';complemented.produtosMetodo=incoming.produtosMetodo;}
+    return compactObject(complemented)||existing;
   }
-  if(incomingXml) return compactObject({...existing,...incoming,pdfOriginal:incoming.pdfOriginal||existing.pdfOriginal})||incoming;
-  return compactObject({...existing,...incoming,identificacao:{...(existing.identificacao||{}),...(incoming.identificacao||{})},emitente:{...(existing.emitente||{}),...(incoming.emitente||{})},destinatario:{...(existing.destinatario||{}),...(incoming.destinatario||{})},totais:{...(existing.totais||{}),...(incoming.totais||{})},informacoesAdicionais:{...(existing.informacoesAdicionais||{}),...(incoming.informacoesAdicionais||{})}})||incoming;
+  if(incomingXml)return compactObject({...existing,...incoming,pdfOriginal:incoming.pdfOriginal||existing.pdfOriginal,emitente:mergeDanfePartyMissing(incoming.emitente,existing.emitente),destinatario:mergeDanfePartyMissing(incoming.destinatario,existing.destinatario)})||incoming;
+  return compactObject({...existing,...incoming,identificacao:{...(existing.identificacao||{}),...(incoming.identificacao||{})},emitente:mergeDanfePartyMissing(incoming.emitente,existing.emitente),destinatario:mergeDanfePartyMissing(incoming.destinatario,existing.destinatario),totais:{...(existing.totais||{}),...(incoming.totais||{})},informacoesAdicionais:{...(existing.informacoesAdicionais||{}),...(incoming.informacoesAdicionais||{})}})||incoming;
 }
 async function saveDanfePayload(payload,progressOptions={}){
   const key=onlyDigits(payload?.chaveAcesso||payload?.identificacao?.chaveAcesso||'');
@@ -4774,18 +5222,23 @@ async function saveDanfePayload(payload,progressOptions={}){
     if(snap.exists())existing=snap.data()||{};
   }catch(error){if(normalizedFirebaseCode(error)!=='not-found')console.warn('Não foi possível consultar a DANFE anterior.',error);}
   const items=Array.isArray(payload.itens)?payload.itens.map(compactObject).filter(Boolean):[];
-  const incomingMain=compactObject({...payload,chaveAcesso:key,pdfFile:undefined,pdfOriginalPendente:undefined,pdfOriginal:existing.pdfOriginal,
-    quantidadeItens:items.length||payload.quantidadeItens||0,quantidadeBlocos:items.length?Math.ceil(items.length/DANFE_BLOCK_SIZE):(payload.quantidadeBlocos||0),atualizadoEm:nowISO(),versaoEstrutura:DANFE_VERSION})||{};
+  const existingXml=String(existing.fonte||'').toUpperCase()==='XML';const incomingXml=String(payload.fonte||'').toUpperCase()==='XML';
+  const shouldSaveItems=!!items.length&&(incomingXml||!existingXml||!Number(existing.quantidadeItens||0));
+  const incomingShape={...payload,chaveAcesso:key,pdfFile:undefined,pdfOriginalPendente:undefined,pdfOriginal:existing.pdfOriginal,atualizadoEm:nowISO(),versaoEstrutura:DANFE_VERSION};
+  if(items.length){incomingShape.quantidadeItens=items.length;incomingShape.quantidadeBlocos=Math.ceil(items.length/DANFE_BLOCK_SIZE);incomingShape.produtosEstruturados=true;}
+  else if(Number(existing.quantidadeItens||0)>0){delete incomingShape.quantidadeItens;delete incomingShape.quantidadeBlocos;delete incomingShape.produtosEstruturados;}
+  const incomingMain=compactObject(incomingShape)||{};
   delete incomingMain.itens;const main=mergeDanfeMain(existing,incomingMain);
   await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(danfeDocRef(key),cleanForCloud(main),{merge:true}),FIREBASE_WRITE_TIMEOUT_MS,`Gravação da DANFE ${key}`),{label:`Gravação da DANFE ${key}`,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
-  if(items.length && (String(payload.fonte||'').toUpperCase()==='XML' || !existing.quantidadeItens || payload.produtosEstruturados)){
+  if(shouldSaveItems){
     const blocks=[];for(let i=0;i<items.length;i+=DANFE_BLOCK_SIZE)blocks.push(items.slice(i,i+DANFE_BLOCK_SIZE));
     for(let blockIndex=0;blockIndex<blocks.length;blockIndex++){
       const block=blocks[blockIndex];
       await retryFirebaseOperation(()=>withTimeout(window.firebaseFns.setDoc(danfeItemRef(key,blockIndex),{itens:cleanForCloud(block),atualizadoEm:window.firebaseFns.serverTimestamp()}),FIREBASE_WRITE_TIMEOUT_MS,`Gravação dos produtos da DANFE ${key} — bloco ${blockIndex+1}`),{label:`Produtos da DANFE ${key} — bloco ${blockIndex+1}`,onAttempt:progressOptions.onAttempt,onRetry:progressOptions.onRetry});
     }
   }
-  cacheSetDanfe(key,{main,items:items.slice(),loadedBlocks:new Set(items.length?Array.from({length:Math.ceil(items.length/DANFE_BLOCK_SIZE)},(_,i)=>i):[]),embedded:false});
+  const cachedItems=shouldSaveItems?items.slice():[];
+  cacheSetDanfe(key,{main,items:cachedItems,loadedBlocks:new Set(cachedItems.length?Array.from({length:Math.ceil(cachedItems.length/DANFE_BLOCK_SIZE)},(_,i)=>i):[]),embedded:false});
   return {key,main,pdfUploadError:''};
 }
 function applyDanfeReference(note,key,main){
@@ -5081,17 +5534,18 @@ function mainOrNoteData(note,main){
   const id=main?.identificacao||{},emit=main?.emitente||{},dest=main?.destinatario||{};
   return {id,emit,dest,key:onlyDigits(main?.chaveAcesso||note?.chaveAcesso||''),numero:id.numeroNota||note?.notaNumero,serie:id.serie||note?.serie,natureza:id.naturezaOperacao||note?.naturezaOperacao,
     emissao:id.dataHoraEmissao||note?.dataEmissao,tipo:id.tipoOperacao!==undefined?id.tipoOperacao:(note?.tipo==='Saída'?'1':'0'),protocolo:id.protocoloAutorizacao||note?.protocoloAutorizacao,
-    emitNome:emit.nome||note?.emitente,emitDoc:emit.cpfCnpj||note?.emitenteDocKey||note?.emitenteDoc,emitIE:emit.ie||note?.emitenteIE,emitMun:emit.endereco?.municipio||note?.emitenteMun,emitUF:emit.endereco?.uf||note?.emitenteUF,
-    destNome:dest.nome||note?.destinatario,destDoc:dest.cpfCnpj||note?.destinatarioDocKey||note?.destinatarioDoc,destIE:dest.ie||note?.destinatarioIE,destMun:dest.endereco?.municipio||note?.destinatarioMun,destUF:dest.endereco?.uf||note?.destinatarioUF};
+    emitNome:cleanDanfePartyDisplayName(emit.nome||note?.emitente),emitDoc:emit.cpfCnpj||note?.emitenteDocKey||note?.emitenteDoc,emitIE:emit.ie||note?.emitenteIE,emitMun:emit.endereco?.municipio||note?.emitenteMun,emitUF:emit.endereco?.uf||note?.emitenteUF,
+    destNome:cleanDanfePartyDisplayName(dest.nome||note?.destinatario),destDoc:dest.cpfCnpj||note?.destinatarioDocKey||note?.destinatarioDoc,destIE:dest.ie||note?.destinatarioIE,destMun:dest.endereco?.municipio||note?.destinatarioMun,destUF:dest.endereco?.uf||note?.destinatarioUF};
 }
 function itemPrimaryTax(item){
   const icms=item?.tributos?.icms||{};
   return {cst:icms.CST||icms.CSOSN,bc:icms.vBC,icms:icms.vICMS,ipi:item?.tributos?.ipi?.vIPI,aliqIcms:icms.pICMS};
 }
 function danfeProductMessage(note,main,error=''){
-  if(error) return 'PRODUTOS/SERVIÇOS INDISPONÍVEIS PARA ESTA NOTA.';
+  if(error)return 'PRODUTOS/SERVIÇOS INDISPONÍVEIS PARA ESTA NOTA.';
   const source=String(main?.fonte||note?.danfeFonte||'').toUpperCase();
-  if(main?.produtosEstruturados===false && source.includes('PDF')) return 'PRODUTOS/SERVIÇOS NÃO IDENTIFICADOS COM SEGURANÇA NO PDF.';
+  if(source.includes('PDF')&&main?.pdfTextoEstruturado===false)return 'PDF SEM TEXTO ESTRUTURADO PARA EXTRAÇÃO DOS PRODUTOS/SERVIÇOS.';
+  if(source.includes('PDF')&&main?.produtosEstruturados===false)return 'PRODUTOS/SERVIÇOS NÃO IDENTIFICADOS COM SEGURANÇA NO PDF.';
   return 'PRODUTOS/SERVIÇOS NÃO DISPONÍVEIS NA FONTE ORIGINAL DESTA NOTA.';
 }
 function buildDanfeProductRows(items){
@@ -5114,15 +5568,17 @@ function buildDanfeTotalsHTML(totals,note){
   return fields.map(([label,value])=>danfeField(label,danfeOptionalMoney(value))).join('');
 }
 function buildDanfeHTML(note,main=null,items=[],options={}){
-  const view=mainOrNoteData(note,main); const totals=totalsData(main,note); const barcode=code128Svg(view.key); const op=view.tipo==='1'?'SAÍDA':'ENTRADA';
-  const totalItems=Number(main?.quantidadeItens||note?.danfeQuantidadeItens||items.length||0); const productRows=buildDanfeProductRows(items);
-  const hasMore=totalItems>items.length; const message=danfeProductMessage(note,main,options.error||''); const additional=danfeAdditionalText(main,note,items);
-  return `<div class="danfe-grid danfe-head-grid"><div class="danfe-box danfe-emitter"><div class="danfe-label">Identificação do emitente</div><div class="danfe-value">${escapeHTML(danfeValue(view.emitNome))}</div><div class="danfe-status-note">CPF/CNPJ: ${escapeHTML(danfeValue(formatCpfCnpj(view.emitDoc)))}</div><div class="danfe-status-note">IE: ${escapeHTML(danfeValue(view.emitIE))}</div><div class="danfe-status-note">${escapeHTML(danfeLocation(view.emitMun,view.emitUF))}</div></div>
+  const view=mainOrNoteData(note,main);const totals=totalsData(main,note);const barcode=code128Svg(view.key);const op=view.tipo==='1'?'SAÍDA':'ENTRADA';
+  const clientSide=resolveDanfeClientSide(note,main);const emitProperty=clientSide==='emit'?resolveDanfeClientProperty(note,main,'emit'):'';const destProperty=clientSide==='dest'?resolveDanfeClientProperty(note,main,'dest'):'';
+  const totalItems=Number(main?.quantidadeItens||note?.danfeQuantidadeItens||items.length||0);const productRows=buildDanfeProductRows(items);
+  const hasMore=totalItems>items.length;const message=danfeProductMessage(note,main,options.error||'');const additional=danfeAdditionalText(main,note,items);
+  const emitterPropertyTop=emitProperty?`<div class="danfe-emitter-property">Propriedade rural: ${escapeHTML(emitProperty)}</div>`:'';
+  return `<div class="danfe-grid danfe-head-grid"><div class="danfe-box danfe-emitter"><div class="danfe-label">Identificação do emitente</div><div class="danfe-value">${escapeHTML(danfeValue(view.emitNome))}</div>${emitterPropertyTop}<div class="danfe-status-note">CPF/CNPJ: ${escapeHTML(danfeValue(formatCpfCnpj(view.emitDoc)))}</div><div class="danfe-status-note">IE: ${escapeHTML(danfeValue(view.emitIE))}</div><div class="danfe-status-note">${escapeHTML(danfeLocation(view.emitMun,view.emitUF))}</div></div>
   <div class="danfe-box danfe-title-box"><div class="danfe-word">DANFE</div><div class="danfe-subtitle">Documento Auxiliar da Nota Fiscal Eletrônica</div><div class="danfe-op-box"><div><strong>0 — ENTRADA</strong><br><strong>1 — SAÍDA</strong><br><span>${op}</span></div><div class="danfe-op-code">${view.tipo==='1'?'1':'0'}</div></div></div>
   <div class="danfe-box danfe-key-box"><div class="danfe-nfe-number">NF-e Nº ${escapeHTML(danfeValue(normalizeNotaNumero(view.numero)))}<br>Série ${escapeHTML(danfeValue(view.serie))}</div><div class="danfe-barcode">${barcode||'<span class="danfe-empty">Código de barras indisponível</span>'}</div><div class="danfe-label">Chave de acesso</div><div class="danfe-key-text">${escapeHTML(view.key.length===44?formatAccessKey(view.key):'—')}</div></div></div>
   <div class="danfe-grid danfe-two">${danfeField('Natureza da operação',view.natureza)}${danfeField('Protocolo de autorização',view.protocolo)}</div>
-  <div class="danfe-section-title">Emitente</div><div class="danfe-grid danfe-four">${danfeField('Nome / Razão social',view.emitNome,'danfe-party-name')}${danfeField('CPF / CNPJ',formatCpfCnpj(view.emitDoc))}${danfeField('Inscrição estadual',view.emitIE)}${danfeField('Município / UF',danfeLocation(view.emitMun,view.emitUF),'danfe-party-name')}</div>
-  <div class="danfe-section-title">Destinatário / Remetente</div><div class="danfe-grid danfe-four">${danfeField('Nome / Razão social',view.destNome,'danfe-party-name')}${danfeField('CPF / CNPJ',formatCpfCnpj(view.destDoc))}${danfeField('Inscrição estadual',view.destIE)}${danfeField('Município / UF',danfeLocation(view.destMun,view.destUF),'danfe-party-name')}${danfeField('Data de emissão',fmtDateBR(toISODate(String(view.emissao||'').slice(0,10))))}${danfeField('Valor total da nota',fmtBRL(totals.vNF??note?.valorTotal??0))}</div>
+  <div class="danfe-section-title">Emitente</div><div class="danfe-grid danfe-four">${danfeField('Nome / Razão social',view.emitNome,'danfe-party-name')}${danfePropertyField(emitProperty)}${danfeField('CPF / CNPJ',formatCpfCnpj(view.emitDoc))}${danfeField('Inscrição estadual',view.emitIE)}${danfeField('Município / UF',danfeLocation(view.emitMun,view.emitUF),'danfe-party-name')}</div>
+  <div class="danfe-section-title">Destinatário / Remetente</div><div class="danfe-grid danfe-four">${danfeField('Nome / Razão social',view.destNome,'danfe-party-name')}${danfePropertyField(destProperty)}${danfeField('CPF / CNPJ',formatCpfCnpj(view.destDoc))}${danfeField('Inscrição estadual',view.destIE)}${danfeField('Município / UF',danfeLocation(view.destMun,view.destUF),'danfe-party-name')}${danfeField('Data de emissão',fmtDateBR(toISODate(String(view.emissao||'').slice(0,10))))}${danfeField('Valor total da nota',fmtBRL(totals.vNF??note?.valorTotal??0))}</div>
   <div class="danfe-section-title">Cálculo do imposto</div><div class="danfe-grid danfe-three">${danfeField('Base de cálculo do ICMS',danfeOptionalMoney(totals.vBC))}${danfeField('Valor do ICMS',danfeOptionalMoney(totals.vICMS))}${danfeField('Valor total da nota',danfeOptionalMoney(totals.vNF??note?.valorTotal))}</div>
   <div class="danfe-section-title">Dados dos produtos / serviços</div><div class="danfe-products-section"><div class="danfe-products-wrap"><table class="danfe-products"><thead><tr><th>Item</th><th>Código</th><th>Descrição</th><th>NCM</th><th>CST</th><th>CFOP</th><th>UN</th><th>Qtd.</th><th>V. unit.</th><th>V. total</th><th>BC ICMS</th><th>V. ICMS</th><th>Alíq. ICMS</th><th>V. IPI</th></tr></thead><tbody>${productRows||`<tr><td colspan="14"><div class="danfe-products-message">${escapeHTML(message)}</div></td></tr>`}</tbody></table></div>${hasMore?`<div class="danfe-load-more"><button class="btn sm" type="button" onclick="showMoreDanfeProducts(this)">Mostrar mais produtos</button><span class="danfe-load-more-status">Exibindo ${items.length} de ${totalItems} produtos</span></div>`:''}</div>
   <div class="danfe-section-title">Totais</div><div class="danfe-grid danfe-totals-grid">${buildDanfeTotalsHTML(totals,note)}</div>
@@ -5130,10 +5586,13 @@ function buildDanfeHTML(note,main=null,items=[],options={}){
   <div class="danfe-footer-note">Visualização gerada somente com dados efetivamente disponíveis na nota ou na fonte fiscal armazenada.</div>`;
 }
 function updateDanfeToolbar(note,main){
-  const id=main?.identificacao||{}; const count=Number(main?.quantidadeItens||note?.danfeQuantidadeItens||0);
+  const id=main?.identificacao||{};const count=Number(main?.quantidadeItens||note?.danfeQuantidadeItens||0);const source=String(main?.fonte||note?.danfeFonte||'').toUpperCase();
   document.getElementById('danfeMetaNumero').textContent='Nota '+(normalizeNotaNumero(id.numeroNota||note?.notaNumero)||'—');
   document.getElementById('danfeMetaSerie').textContent='Série '+(id.serie||note?.serie||'—');
-  document.getElementById('danfeMetaItens').textContent=count>0?`${count} ${count===1?'item':'itens'}`:(main?.produtosEstruturados===false?'Produtos não disponíveis na fonte':'Itens não identificados');
+  let itemText=count>0?`${count} ${count===1?'item':'itens'}`:'Itens não identificados';
+  if(!count&&source.includes('PDF')&&main?.pdfTextoEstruturado===false)itemText='PDF sem texto estruturado';
+  else if(!count&&source.includes('PDF')&&main?.produtosEstruturados===false)itemText='Produtos não identificados';
+  document.getElementById('danfeMetaItens').textContent=itemText;
   document.getElementById('danfeMetaFonte').textContent='Fonte: '+(main?.fonte||note?.danfeFonte||'dados atuais');
 }
 function renderUnifiedDanfe(){
